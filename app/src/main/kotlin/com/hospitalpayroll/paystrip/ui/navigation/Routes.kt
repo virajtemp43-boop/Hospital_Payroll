@@ -1,0 +1,43 @@
+package com.hospitalpayroll.paystrip.ui.navigation
+
+import com.hospitalpayroll.paystrip.domain.model.UserRole
+
+object Routes {
+    const val LOGIN = "login"
+    const val PAYROLL_RUN = "payroll_run"       // 1. Operator home
+    const val ADD_INPUTS = "add_inputs"         // 2. Manual / Import / Attendance
+    const val APPROVE = "approve"               // 3. Approver home
+    const val PAYSLIP_DETAIL = "payslip/{id}"   // 4. Employee payslip
+    const val PROFILE = "profile"               // 6. Account / Badge
+    const val OFFLINE_ERRORS = "states"         // 7. Offline and errors
+    const val ADMIN_HOME = "admin_home"         // 8. Admin home
+    const val USERS_ROLES = "users"             // 9. Users and roles
+    const val AUDIT_LOG = "audit"               // 10. Activity log
+    const val PAYROLL_SETTINGS = "payroll_settings" // 11. Payroll settings
+    const val EMPLOYEES = "employees"           // 12. Employees directory
+    const val EMPLOYEE_RECORD = "employee/{id}" // 13. Employee record
+    const val SALARY_STRUCTURE = "salary/{id}"  // 14. Salary structure
+    const val FINALIZE_LOCK = "finalize"        // 15. Finalize and lock
+    const val MY_PAYSLIPS = "my_payslips"       // 16. Employee home
+    const val REPORTS = "reports"               // 17. Reports
+    const val ADD_EMPLOYEE = "add_employee"     // 18. Add employee
+    const val NEW_RUN = "new_run"               // 19. New payroll run
+    const val NOTICES = "notices"               // 20. Notices
+    const val PREVIEW = "preview"               // 21. Calculation preview
+    const val EXCEPTIONS = "exceptions"         // 22. Exceptions
+    const val APP_SETTINGS = "app_settings"     // 23. App settings
+    const val ARREARS = "arrears"               // 24. Arrears
+    const val PAYMENTS = "payments"             // 25. Payments
+    const val PAY_QUESTIONS = "pay_questions"   // 26. Pay questions
+
+    fun payslip(id: String) = "payslip/$id"
+    fun employeeRecord(id: String) = "employee/$id"
+    fun salaryStructure(id: String) = "salary/$id"
+
+    fun homeForRole(role: UserRole): String = when (role) {
+        UserRole.EMPLOYEE -> MY_PAYSLIPS
+        UserRole.OPERATOR -> PAYROLL_RUN
+        UserRole.APPROVER -> APPROVE
+        UserRole.ADMIN -> ADMIN_HOME
+    }
+}

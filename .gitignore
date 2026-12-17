@@ -1,0 +1,36 @@
+# Gradle & Build outputs
+.gradle/
+build/
+*/build/
+.kotlin/
+.cxx/
+.externalNativeBuild/
+
+# Local configuration & SDK paths
+local.properties
+
+# Android Studio / IntelliJ IDEA
+.idea/
+*.iml
+captures/
+*.hprof
+
+# Android binaries & signing keys
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+*.jks
+*.keystore
+
+# Local Realm database files
+*.realm
+*.realm.lock
+*.realm.note
+*.realm.management/
+
+# OS & Logs
+.DS_Store
+Thumbs.db
+*.log

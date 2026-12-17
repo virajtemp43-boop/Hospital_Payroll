@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ધ પે સ્ટ્રિપ</string>
+    <string name="hospital_name">સિટી કેર હોસ્પિટલ</string>
+    <string name="sign_in">સાઇન ઇન કરો</string>
+    <string name="signing_in">સાઇન ઇન થઈ રહ્યું છે…</string>
+    <string name="staff_id">સ્ટાફ આઈડી</string>
+    <string name="password">પાસવર્ડ</string>
+    <string name="show_password">પાસવર્ડ બતાવો</string>
+    <string name="hide_password">પાસવર્ડ છુપાવો</string>
+    <string name="nav_payroll">પેરોલ</string>
+    <string name="nav_employees">કર્મચારીઓ</string>
+    <string name="nav_reports">રિપોર્ટ્સ</string>
+    <string name="nav_account">ખાતું</string>
+    <string name="nav_approval">મંજૂરી</string>
+    <string name="nav_home">હોમ</string>
+    <string name="nav_users">વપરાશકર્તાઓ</string>
+    <string name="nav_audit">ઓડિટ</string>
+    <string name="nav_payslips">પેસ્લિપ</string>
+    <string name="payroll_inputs">પેરોલ ઇનપુટ્સ</string>
+    <string name="approve_payroll">પેરોલ મંજૂર કરો</string>
+    <string name="finalize_payroll">પેરોલ ફાઇનલ કરો</string>
+    <string name="my_payslips">મારી પેસ્લિપ</string>
+    <string name="payslip">પેસ્લિપ</string>
+    <string name="administration">વહીવટ</string>
+    <string name="users_and_roles">વપરાશકર્તાઓ અને ભૂમિકાઓ</string>
+    <string name="audit_log">ઓડિટ લોગ</string>
+    <string name="payroll_settings">પેરોલ સેટિંગ્સ</string>
+    <string name="staff_record">સ્ટાફ રેકોર્ડ</string>
+    <string name="salary_structure">પગાર માળખું</string>
+    <string name="add_employee">કર્મચારી ઉમેરો</string>
+    <string name="new_payroll_run">નવો પેરોલ રન</string>
+    <string name="notices">સૂચનાઓ</string>
+    <string name="calculation_preview">ગણતરી પૂર્વાવલોકન</string>
+    <string name="exceptions">અપવાદો</string>
+    <string name="settings">સેટિંગ્સ</string>
+    <string name="arrears">બાકી રકમ</string>
+    <string name="payments">ચુકવણીઓ</string>
+    <string name="pay_questions">પગાર પ્રશ્નો</string>
+    <string name="errors_and_states">ભૂલો અને સ્થિતિઓ</string>
+</resources>
