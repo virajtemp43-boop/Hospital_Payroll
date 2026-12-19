@@ -65,16 +65,27 @@ class KeystoreCryptoHelper(context: Context) {
         cipher.doFinal(encrypted)
     }.getOrNull()
 
+    @Synchronized
     fun getOrCreateRealmEncryptionKey(): ByteArray {
         val stored = prefs.getString(KEY_REALM_KEY_BLOB, null)
         if (stored != null) {
             val decrypted = decryptBytes(stored)
             if (decrypted != null && decrypted.size == 64) return decrypted
         }
-        val key = ByteArray(64).also { SecureRandom().nextBytes(it) }
-        runCatching {
-            prefs.edit().putString(KEY_REALM_KEY_BLOB, encryptBytes(key)).apply()
+        val fbStored = prefs.getString(KEY_REALM_KEY_FALLBACK, null)
+        if (fbStored != null) {
+            val raw = runCatching { Base64.decode(fbStored, Base64.NO_WRAP) }.getOrNull()
+            if (raw != null && raw.size == 64) return raw
         }
+        val key = ByteArray(64).also { SecureRandom().nextBytes(it) }
+        val encrypted = runCatching { encryptBytes(key) }.getOrNull()
+        prefs.edit().apply {
+            if (encrypted != null) {
+                putString(KEY_REALM_KEY_BLOB, encrypted)
+            } else {
+                putString(KEY_REALM_KEY_FALLBACK, Base64.encodeToString(key, Base64.NO_WRAP))
+            }
+        }.commit()
         return key
     }
 
@@ -130,6 +141,7 @@ class KeystoreCryptoHelper(context: Context) {
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_FALLBACK_USER = "fb_user"
         private const val KEY_FALLBACK_ROLE = "fb_role"
+        private const val KEY_REALM_KEY_FALLBACK = "fb_realm_key"
     }
 }
 

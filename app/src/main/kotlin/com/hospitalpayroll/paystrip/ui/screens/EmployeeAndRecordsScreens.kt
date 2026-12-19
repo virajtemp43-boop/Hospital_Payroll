@@ -259,7 +259,8 @@ fun EmployeeRecordScreen(
     val colors = LocalPayStripColors.current
     val includePaise = snapshot.rules.roundingMode == RoundingModeSetting.EXACT_PAISE
     val emp = snapshot.employees.firstOrNull { it.employeeId == employeeId }
-        ?: snapshot.employees.first()
+        ?: snapshot.employees.firstOrNull()
+        ?: return
     val calc = snapshot.activeSummary.employeeResults.firstOrNull { it.employee.employeeId == emp.employeeId }
     val latestPayslip = snapshot.allPayslips.firstOrNull { it.employeeId == emp.employeeId }
     val myAttendance = snapshot.attendanceDays.filter { it.employeeId == emp.employeeId && it.periodId == snapshot.activePeriod.periodId }
@@ -676,7 +677,8 @@ fun SalaryStructureScreen(
     val colors = LocalPayStripColors.current
     val includePaise = snapshot.rules.roundingMode == RoundingModeSetting.EXACT_PAISE
     val calc = snapshot.activeSummary.employeeResults.firstOrNull { it.employee.employeeId == employeeId }
-        ?: snapshot.activeSummary.employeeResults.first()
+        ?: snapshot.activeSummary.employeeResults.firstOrNull()
+        ?: return
     val emp = calc.employee
     val revisions = snapshot.revisions.filter { it.employeeId == emp.employeeId }
 
@@ -848,7 +850,9 @@ fun AddEmployeeScreen(
     val cats = EmploymentCategory.entries
     val selectedDept = depts[deptIdx]
     val previewAvatar = remember(selectedDept, snapshot.employees) {
-        snapshot.employees.firstOrNull { it.department == selectedDept }?.avatar ?: snapshot.employees.first().avatar
+        snapshot.employees.firstOrNull { it.department == selectedDept }?.avatar
+            ?: snapshot.employees.firstOrNull()?.avatar
+            ?: com.hospitalpayroll.paystrip.domain.seed.CityCareSeedData.employees.first().avatar
     }
 
     Scaffold(

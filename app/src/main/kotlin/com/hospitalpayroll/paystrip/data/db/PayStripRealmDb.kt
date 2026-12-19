@@ -81,6 +81,12 @@ object PayStripRealmDb {
         val deviceLabel = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim()
 
         if (existingCount == 0L) {
+            // Compute per-user PBKDF2 salts and hashes before opening the Realm write transaction.
+            val seedUsers = CityCareSeedData.initialUsers().map { u ->
+                val salt = PasswordHasher.generateSalt()
+                val hash = PasswordHasher.hashPassword("Pass@1234", salt)
+                Triple(u, salt, hash)
+            }
             realm.write {
                 CityCareSeedData.employees.forEach { emp ->
                     copyToRealm(EmployeeRealm.fromDomain(emp), UpdatePolicy.ALL)
@@ -122,9 +128,7 @@ object PayStripRealmDb {
                         answered = q.answered
                     }, UpdatePolicy.ALL)
                 }
-                CityCareSeedData.initialUsers().forEach { u ->
-                    val salt = PasswordHasher.generateSalt()
-                    val hash = PasswordHasher.hashPassword("Pass@1234", salt)
+                seedUsers.forEach { (u, salt, hash) ->
                     val longSampleDesc = if (u.staffId == "HSP-1014") {
                         "Meera's Samsung Galaxy A54 5G (SM-A546E/DS) shared with Ward B night-shift nursing station tablet group 3, Floor 2 East Wing, registered 14 Nov 2026"
                     } else {
@@ -204,6 +208,10 @@ object PayStripRealmDb {
 
         val employees = realm.query<EmployeeRealm>().find()
         val decInputs = realm.query<PayrollInputRealm>("periodId == $0", "2026-12").find().associateBy { it.employeeId }
+        val devTrivediAuth = if (!hasDevTrivedi) {
+            val salt = PasswordHasher.generateSalt()
+            salt to PasswordHasher.hashPassword("Pass@1234", salt)
+        } else null
 
         realm.write {
             if (deptCount == 0L) {
@@ -256,11 +264,10 @@ object PayStripRealmDb {
                 }
             }
 
-            if (!hasDevTrivedi) {
+            if (!hasDevTrivedi && devTrivediAuth != null) {
                 val emp = employees.firstOrNull { it.employeeId == "HSP-1027" }
                 if (emp != null) {
-                    val salt = PasswordHasher.generateSalt()
-                    val hash = PasswordHasher.hashPassword("Pass@1234", salt)
+                    val (salt, hash) = devTrivediAuth
                     copyToRealm(UserAccountRealm().apply {
                         userId = "USR-DUAL-01"
                         staffId = emp.employeeId

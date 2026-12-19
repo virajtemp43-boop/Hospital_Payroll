@@ -981,13 +981,13 @@ fun ReportsScreen(
                             drawCurve(coords(dedSeries), Color(0xFFD97706), dedSeries, showTags = false)
                         }
                         Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            LegendDot("Gross", Color(0xFF0B6E69))
-                            LegendDot("Net Payable", Color(0xFF2E7D32))
-                            LegendDot("Deductions", Color(0xFFD97706))
+                            LegendDot(localizedText("Gross", "ગ્રોસ"), Color(0xFF0B6E69))
+                            LegendDot(appStr(R.string.net_payable), Color(0xFF2E7D32))
+                            LegendDot(appStr(R.string.section_deductions), Color(0xFFD97706))
                         }
                     }
 
-                    CrossSectionHeader("2. Side-by-side Gross vs Net bars")
+                    CrossSectionHeader(appStr(R.string.chart_gross_vs_net))
                     SectionBox {
                         val pairs = listOf(
                             Triple("Oct 26", octGross.toFloat(), octNet.toFloat()),
@@ -1029,22 +1029,22 @@ fun ReportsScreen(
                             }
                         }
                         Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            LegendDot("Gross Earnings", Color(0xFF0A5C5A))
-                            LegendDot("Net Disbursed", Color(0xFF2BB3A3))
+                            LegendDot(appStr(R.string.gross_earnings), Color(0xFF0A5C5A))
+                            LegendDot(appStr(R.string.net_payable), Color(0xFF2BB3A3))
                         }
                     }
 
                     SectionBox {
-                        KeyValueRow("October 2026 (48 staff)", MoneyFormatter.formatInr(octNet, includePaise), showTopDivider = false)
-                        KeyValueRow("November 2026 (48 paid)", MoneyFormatter.formatInr(novNet, includePaise))
-                        KeyValueRow("${summary.period.label} (${summary.includedCount} ready)", MoneyFormatter.formatInr(summary.netPayableTotal, includePaise), valueColor = colors.primary)
+                        KeyValueRow(localizedText("October 2026 (48 staff)", "ઓક્ટોબર 2026 (48 સ્ટાફ)"), MoneyFormatter.formatInr(octNet, includePaise), showTopDivider = false)
+                        KeyValueRow(localizedText("November 2026 (48 paid)", "નવેમ્બર 2026 (48 ચૂકવાયેલ)"), MoneyFormatter.formatInr(novNet, includePaise))
+                        KeyValueRow("${summary.period.label} (${summary.includedCount} ${appStr(R.string.status_ready)})", MoneyFormatter.formatInr(summary.netPayableTotal, includePaise), valueColor = colors.primary)
                     }
                 }
 
                 1 -> {
                     val totalDeptNet = sortedDepts.fold(BigDecimal.ZERO) { a, d -> a.add(d.netPayable) }.coerceAtLeast(BigDecimal.ONE)
 
-                    CrossSectionHeader("1. Department share ring chart")
+                    CrossSectionHeader(appStr(R.string.chart_dept_ring))
                     SectionBox {
                         val inkColor = colors.ink
                         val mutedColor = colors.muted
@@ -1110,7 +1110,7 @@ fun ReportsScreen(
                         }
                     }
 
-                    CrossSectionHeader("2. Ranked department payout bars")
+                    CrossSectionHeader(appStr(R.string.chart_dept_ranked))
                     val maxDept = (sortedDepts.maxOfOrNull { it.netPayable.toFloat() } ?: 1f).coerceAtLeast(1f)
                     SectionBox {
                         Column(modifier = Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1158,7 +1158,7 @@ fun ReportsScreen(
                     val netF = summary.netPayableTotal.toFloat()
                     val takeHomePct = ((netF / grossF) * 100f).coerceIn(0f, 100f)
 
-                    CrossSectionHeader("1. Bridge waterfall (Gross to Net)")
+                    CrossSectionHeader(appStr(R.string.chart_waterfall))
                     val steps = listOf(
                         Triple("Gross", 0f to grossF, Color(0xFF0A6E69)),
                         Triple("-PF/PT", (grossF - pfPtF) to grossF, Color(0xFFD97706)),
@@ -1212,7 +1212,7 @@ fun ReportsScreen(
                         }
                     }
 
-                    CrossSectionHeader("2. Take-home payout efficiency")
+                    CrossSectionHeader(appStr(R.string.chart_efficiency))
                     SectionBox {
                         val inkColor = colors.ink
                         val mutedColor = colors.muted

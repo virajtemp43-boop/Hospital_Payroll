@@ -939,7 +939,7 @@ fun RecognitionScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 StaffAvatarCanvas(
-                                    avatar = recipientEmp?.avatar ?: snapshot.employees.first().avatar,
+                                    avatar = recipientEmp?.avatar ?: snapshot.employees.firstOrNull()?.avatar ?: com.hospitalpayroll.paystrip.domain.seed.CityCareSeedData.employees.first().avatar,
                                     size = 54.dp,
                                     photoPath = recipientEmp?.photoPath
                                 )

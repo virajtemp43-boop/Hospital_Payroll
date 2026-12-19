@@ -516,42 +516,42 @@ fun ApproverEmployeeDetailScreen(
                 StatusNoteBanner("System flags: ${calc.approvalFlags.joinToString("; ")}", TagTone.PENDING)
             }
 
-            CrossSectionHeader("Pay breakdown (${summary.period.label})")
+            CrossSectionHeader("${localizedText("Pay breakdown", "પગાર વિગત")} (${summary.period.label})")
             SectionBox {
-                KeyValueRow("Basic salary", MoneyFormatter.formatInr(emp.basicSalary, includePaise), showTopDivider = false)
-                KeyValueRow("Allowances", MoneyFormatter.formatInr(emp.allowances, includePaise))
-                KeyValueRow("Overtime (${calc.input?.overtimeHours ?: 0} hrs)", MoneyFormatter.formatInr(calc.overtimeEarnings, includePaise))
-                KeyValueRow("Approved arrears", MoneyFormatter.formatInr(calc.arrearsEarnings, includePaise))
-                KeyValueRow("Gross earnings", MoneyFormatter.formatInr(calc.grossEarnings, includePaise), valueColor = colors.primary)
+                KeyValueRow(appStr(R.string.basic_salary), MoneyFormatter.formatInr(emp.basicSalary, includePaise), showTopDivider = false)
+                KeyValueRow(appStr(R.string.allowances), MoneyFormatter.formatInr(emp.allowances, includePaise))
+                KeyValueRow(appStr(R.string.overtime_pay_fmt, calc.input?.overtimeHours ?: 0), MoneyFormatter.formatInr(calc.overtimeEarnings, includePaise))
+                KeyValueRow(appStr(R.string.approved_arrears), MoneyFormatter.formatInr(calc.arrearsEarnings, includePaise))
+                KeyValueRow(appStr(R.string.gross_earnings), MoneyFormatter.formatInr(calc.grossEarnings, includePaise), valueColor = colors.primary)
                 KeyValueRow("PF + PT", MoneyFormatter.formatInr(calc.pfDeduction.add(calc.ptDeduction), includePaise))
-                KeyValueRow("Unpaid leave (${calc.input?.unpaidLeaveDays ?: 0} d)", MoneyFormatter.formatInr(calc.unpaidLeaveDeduction, includePaise))
-                KeyValueRow("Total deductions", MoneyFormatter.formatInr(calc.totalDeductions, includePaise), valueColor = colors.red)
-                KeyValueRow("Net payable", MoneyFormatter.formatInr(calc.netPayable, includePaise), valueColor = colors.primary)
+                KeyValueRow(appStr(R.string.unpaid_leave_fmt, calc.input?.unpaidLeaveDays ?: 0), MoneyFormatter.formatInr(calc.unpaidLeaveDeduction, includePaise))
+                KeyValueRow(appStr(R.string.total_deductions), MoneyFormatter.formatInr(calc.totalDeductions, includePaise), valueColor = colors.red)
+                KeyValueRow(appStr(R.string.net_payable), MoneyFormatter.formatInr(calc.netPayable, includePaise), valueColor = colors.primary)
             }
 
-            CrossSectionHeader("Variance vs November 2026")
+            CrossSectionHeader(localizedText("Variance vs November 2026", "નવેમ્બર 2026 સાથે સરખામણી"))
             SectionBox {
                 if (novSlip == null) {
-                    KeyValueRow("Prior payslip", "Not issued", showTopDivider = false)
+                    KeyValueRow(localizedText("Prior payslip", "પાછલી પેસ્લિપ"), localizedText("Not issued", "જારી નથી"), showTopDivider = false)
                 } else {
                     val deltaSign = if ((netDelta ?: BigDecimal.ZERO) >= BigDecimal.ZERO) "+" else "-"
                     val deltaAbs = (netDelta ?: BigDecimal.ZERO).abs()
-                    KeyValueRow("November net", MoneyFormatter.formatInr(novSlip.netPayable, includePaise), showTopDivider = false)
-                    KeyValueRow("December net", MoneyFormatter.formatInr(calc.netPayable, includePaise))
+                    KeyValueRow(localizedText("November net", "નવેમ્બર ચોખ્ખો પગાર"), MoneyFormatter.formatInr(novSlip.netPayable, includePaise), showTopDivider = false)
+                    KeyValueRow(localizedText("Current period net", "ચાલુ સમયગાળો ચોખ્ખો પગાર"), MoneyFormatter.formatInr(calc.netPayable, includePaise))
                     KeyValueRow(
-                        "Net change",
+                        localizedText("Net change", "ચોખ્ખો ફેરફાર"),
                         "$deltaSign${MoneyFormatter.formatInr(deltaAbs, includePaise)}",
                         valueColor = if ((netDelta ?: BigDecimal.ZERO).abs() > BigDecimal("2500")) colors.amber else colors.primary
                     )
                 }
             }
 
-            CrossSectionHeader("Attendance & source metadata")
+            CrossSectionHeader(localizedText("Attendance & source metadata", "હાજરી અને સ્ત્રોત માહિતી"))
             SectionBox {
-                KeyValueRow("Payable days", "${calc.input?.payableDays ?: 0} of ${summary.period.totalDays}", showTopDivider = false)
-                KeyValueRow("Calendar marks", "$presentDays present, $notRecordedDays not recorded")
-                KeyValueRow("Input source", calc.input?.sourceMethod?.displayName ?: "Missing")
-                KeyValueRow("Bank account", emp.maskedBankAccount)
+                KeyValueRow(appStr(R.string.payable_days), "${calc.input?.payableDays ?: 0} / ${summary.period.totalDays}", showTopDivider = false)
+                KeyValueRow(localizedText("Calendar marks", "કેલેન્ડર નોંધ"), "$presentDays ${appStr(R.string.att_present)}, $notRecordedDays ${appStr(R.string.att_not_recorded)}")
+                KeyValueRow(appStr(R.string.input_source), calc.input?.sourceMethod?.displayName ?: appStr(R.string.missing))
+                KeyValueRow(localizedText("Bank account", "બેંક ખાતું"), emp.maskedBankAccount)
             }
         }
     }
@@ -562,9 +562,9 @@ fun ApproverEmployeeDetailScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Flag ${emp.fullName}", style = PayStripTypography.PageTitle, color = colors.ink)
-                PayStripTextField("Flag reason (clear text to remove flag)", flagNote, { flagNote = it }, singleLine = false, placeholder = "e.g. Verify overtime sheets with Nursing Lead")
-                TactileButton(if (flagNote.isBlank()) "Clear flag" else "Save flag", style = if (flagNote.isBlank()) TactileButtonStyle.SECONDARY else TactileButtonStyle.DANGER, onClick = {
+                Text("${localizedText("Flag", "ફ્લેગ કરો")} ${emp.fullName}", style = PayStripTypography.PageTitle, color = colors.ink)
+                PayStripTextField(localizedText("Flag reason (clear text to remove flag)", "ફ્લેગનું કારણ (દૂર કરવા માટે ખાલી રાખો)"), flagNote, { flagNote = it }, singleLine = false, placeholder = "e.g. Verify overtime sheets with Nursing Lead")
+                TactileButton(if (flagNote.isBlank()) appStr(R.string.clear_flag) else appStr(R.string.save_flag), style = if (flagNote.isBlank()) TactileButtonStyle.SECONDARY else TactileButtonStyle.DANGER, onClick = {
                     viewModel.flagEmployeeInRun(emp.employeeId, flagNote) { res ->
                         showFlagSheet = false
                         banner = when (res) {
@@ -573,7 +573,7 @@ fun ApproverEmployeeDetailScreen(
                         }
                     }
                 })
-                TactileButton("Cancel", style = TactileButtonStyle.SECONDARY, onClick = { showFlagSheet = false })
+                TactileButton(appStr(R.string.cancel), style = TactileButtonStyle.SECONDARY, onClick = { showFlagSheet = false })
                 Spacer(Modifier.height(8.dp))
             }
         }
@@ -930,7 +930,7 @@ fun PaymentsScreen(
                     listToShow.forEachIndexed { idx, slip ->
                         if (idx > 0) HorizontalDivider(color = colors.line)
                         val emp = avatarById[slip.employeeId]
-                        val av = emp?.avatar ?: snapshot.employees.first().avatar
+                        val av = emp?.avatar ?: snapshot.employees.firstOrNull()?.avatar ?: com.hospitalpayroll.paystrip.domain.seed.CityCareSeedData.employees.first().avatar
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

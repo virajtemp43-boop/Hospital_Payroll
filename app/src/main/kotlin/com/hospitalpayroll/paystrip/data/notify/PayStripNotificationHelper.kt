@@ -84,7 +84,7 @@ object PayStripNotificationHelper {
 
             fresh.take(3).forEachIndexed { idx, notice ->
                 val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setSmallIcon(R.drawable.ic_stat_paystrip)
                     .setContentTitle(notice.title)
                     .setContentText(notice.subtitle)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(notice.body.ifBlank { notice.subtitle }))
@@ -97,13 +97,11 @@ object PayStripNotificationHelper {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
                 ) {
-                    try {
+                    runCatching {
                         NotificationManagerCompat.from(context).notify(
                             (notice.id.hashCode() and 0x7FFF) + idx,
                             notification
                         )
-                    } catch (_: SecurityException) {
-                        // Notification permission was revoked by user at runtime.
                     }
                 }
             }

@@ -121,24 +121,41 @@ sealed interface ActionResult {
 
 class PayrollRepository(
     private val context: Context,
-    private val realm: Realm,
     private val crypto: KeystoreCryptoHelper
 ) {
+    private val initializedFlow = MutableStateFlow(false)
+    @Volatile
+    private var _realm: Realm? = null
+    private val realm: Realm
+        get() = checkNotNull(_realm) { "Realm accessed before PayrollRepository.initialize() completed." }
+
     private val activePeriodIdFlow = MutableStateFlow("2026-12")
     private val currentUserIdFlow = MutableStateFlow<String?>(null)
     private val noticeRefreshFlow = MutableStateFlow(0L)
     private val timeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm")
-    private val deviceId: String = crypto.getOrCreateDeviceId()
+    @Volatile
+    private var deviceId: String = "DEV-LOCAL"
 
-    suspend fun initialize() {
-        PayStripRealmDb.ensureSeeded(realm)
+    suspend fun initialize() = withContext(Dispatchers.IO) {
+        if (initializedFlow.value) return@withContext
+        deviceId = crypto.getOrCreateDeviceId()
+        val opened = PayStripRealmDb.getInstance(context, crypto)
+        PayStripRealmDb.ensureSeeded(opened)
+        _realm = opened
         val restored = crypto.restoreSession()
         if (restored != null) {
             currentUserIdFlow.value = restored.first
         }
+        initializedFlow.value = true
     }
 
-    val snapshotFlow: Flow<PayrollAppSnapshot> = combine(
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val snapshotFlow: Flow<PayrollAppSnapshot> = initializedFlow
+        .filter { it }
+        .take(1)
+        .flatMapLatest { buildSnapshotFlow() }
+
+    private fun buildSnapshotFlow(): Flow<PayrollAppSnapshot> = combine(
         realm.query<EmployeeRealm>().sort("employeeId", Sort.ASCENDING).asFlow().map { it.list },
         realm.query<SalaryRevisionRealm>().sort("id", Sort.DESCENDING).asFlow().map { it.list },
         realm.query<PayPeriodRealm>().sort("periodId", Sort.DESCENDING).asFlow().map { it.list },

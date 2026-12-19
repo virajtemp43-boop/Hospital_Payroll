@@ -1,7 +1,6 @@
 package com.hospitalpayroll.paystrip
 
 import android.app.Application
-import com.hospitalpayroll.paystrip.data.db.PayStripRealmDb
 import com.hospitalpayroll.paystrip.data.repository.PayrollRepository
 import com.hospitalpayroll.paystrip.data.security.KeystoreCryptoHelper
 import kotlinx.coroutines.CoroutineScope
@@ -18,8 +17,7 @@ class PayStripApp : Application() {
     override fun onCreate() {
         super.onCreate()
         val crypto = KeystoreCryptoHelper(this)
-        val realm = PayStripRealmDb.getInstance(this, crypto)
-        repository = PayrollRepository(this, realm, crypto)
+        repository = PayrollRepository(this, crypto)
         applicationScope.launch {
             repository.initialize()
         }
