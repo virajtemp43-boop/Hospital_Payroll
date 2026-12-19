@@ -8,19 +8,33 @@
 
 ---
 
+## Download Application (Android APK)
+
+- **Direct APK Download (`v2.0.0`):** [Download The-Pay-Strip-v2.0.0.apk](https://github.com/virajtemp43-boop/Hospital_Payroll/releases/download/v2.0.0/The-Pay-Strip-v2.0.0.apk) *(available once Release `v2.0.0` is published on GitHub)*
+- **All Releases & Changelog:** [github.com/virajtemp43-boop/Hospital_Payroll/releases/latest](https://github.com/virajtemp43-boop/Hospital_Payroll/releases/latest)
+- **Requirements:** Android `8.0+` (`minSdk = 26`, tested up to Android `15` / `targetSdk = 35`) · APK size `~53.7 MiB` (`versionName = 2.0.0`, `versionCode = 2`)
+
+> **How to Install on Android:**
+> 1. Download `The-Pay-Strip-v2.0.0.apk` from the direct link above.
+> 2. Open the downloaded `.apk` file and allow **Install unknown apps** if prompted by Android.
+> 3. Launch **The Pay Strip** and sign in with any demo account below (password: `Pass@1234`).
+
+---
+
 ## Table of Contents
 
-1. [Architecture & Module Overview](#architecture--module-overview)
-2. [Payroll Lifecycle & Segregation of Duties (SoD)](#payroll-lifecycle--segregation-of-duties-sod)
-3. [Key Capabilities](#key-capabilities)
-4. [Role Matrix & Demo Accounts](#role-matrix--demo-accounts)
-5. [Security & Offline Cryptography](#security--offline-cryptography)
-6. [Database & Schema Migration](#database--schema-migration)
-7. [Tech Stack & Verified Versions](#tech-stack--verified-versions)
-8. [Project Directory Structure](#project-directory-structure)
-9. [Build, Test & Run](#build-test--run)
-10. [Documentation Index](#documentation-index)
-11. [Developer Attribution](#developer-attribution)
+1. [Download Application (Android APK)](#download-application-android-apk)
+2. [Architecture & Module Overview](#architecture--module-overview)
+3. [Payroll Lifecycle & Segregation of Duties (SoD)](#payroll-lifecycle--segregation-of-duties-sod)
+4. [Key Capabilities](#key-capabilities)
+5. [Role Matrix & Demo Accounts](#role-matrix--demo-accounts)
+6. [Security & Offline Cryptography](#security--offline-cryptography)
+7. [Database & Schema Migration](#database--schema-migration)
+8. [Tech Stack & Verified Versions](#tech-stack--verified-versions)
+9. [Project Directory Structure](#project-directory-structure)
+10. [Build, Test & Run](#build-test--run)
+11. [Documentation](#documentation)
+12. [Developer Attribution](#developer-attribution)
 
 ---
 
@@ -217,10 +231,7 @@ Hospital_Payroll/
 │       └── test/kotlin/.../                 # CsvAndSeedTest, Phase2ExportAndDeviceTest, SecurityAndBarcodeTest
 ├── gradle/libs.versions.toml
 ├── README.md
-├── APP_WORKFLOW_GUIDE.md
-├── SCREEN_INVENTORY.md
-├── PHASE_2_IMPLEMENTATION_REPORT.md
-└── Architecture.md
+└── APP_WORKFLOW_GUIDE.md
 ```
 
 ---
@@ -254,6 +265,12 @@ $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 | `CsvAndSeedTest` | 1 | CSV parser & seeded dataset integrity (`₹13,23,000` Dec / `₹15,58,350` Nov) |
 | `Phase2ExportAndDeviceTest` | 7 | CSV formula-injection escaping, multi-sheet `.xlsx` generation, cross-role notice routing, rule revision ordering, **English ↔ Gujarati XML key & placeholder parity** |
 | `SecurityAndBarcodeTest` | 3 | PBKDF2 hashing & salt uniqueness, deterministic staff barcodes, `DepartmentMaster` code validation |
+
+---
+
+## Documentation
+
+- [APP_WORKFLOW_GUIDE.md](APP_WORKFLOW_GUIDE.md) — Step-by-step operational guides per role, workflows, and credentials
 
 ---
 
