@@ -10,7 +10,7 @@
 
 ## Download Application (Android APK)
 
-- **Direct APK Download (`v2.0.0`):** [Download The-Pay-Strip-v2.0.0.apk](https://github.com/virajtemp43-boop/Hospital_Payroll/application/latest/The-Pay-Strip-v2.0.0) *(available once Release `v2.0.0` is published on GitHub)*
+- **Direct APK Download (`v2.0.0`):** [Download The-Pay-Strip-v2.0.0.apk](https://github.com/virajtemp43-boop/Hospital_Payroll/blob/main/application/latest/The-Pay-Strip-v2.0.0.zip) *(available once Release `v2.0.0` is published on GitHub)*
 - **Requirements:** Android `8.0+` (`minSdk = 26`, tested up to Android `15` / `targetSdk = 35`) · APK size `~53.7 MiB` (`versionName = 2.0.0`, `versionCode = 2`)
 
 > **How to Install on Android:**
