@@ -257,15 +257,6 @@ $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 
 ---
 
-## Documentation Index
-
-- [APP_WORKFLOW_GUIDE.md](APP_WORKFLOW_GUIDE.md) — Step-by-step operational guides per role, workflows, and credentials
-- [SCREEN_INVENTORY.md](SCREEN_INVENTORY.md) — Complete screen, route, and permission mapping
-- [PHASE_2_IMPLEMENTATION_REPORT.md](PHASE_2_IMPLEMENTATION_REPORT.md) — Phase 2 upgrade report, calculation engine audit findings, and schema details
-- [Architecture.md](Architecture.md) — Core domain boundaries and architectural design reference
-
----
-
 ## Developer Attribution
 
 - **Developer:** Viraj Garach
