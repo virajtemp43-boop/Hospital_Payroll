@@ -36,22 +36,61 @@ fun ApprovePayrollScreen(
     onOpenNotices: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenExceptions: () -> Unit,
-    onOpenFinalize: () -> Unit
+    onOpenFinalize: () -> Unit,
+    onOpenEmployeeReview: (String) -> Unit
 ) {
     val colors = LocalPayStripColors.current
     val summary = snapshot.activeSummary
     val run = snapshot.activeRun
     val includePaise = snapshot.rules.roundingMode == RoundingModeSetting.EXACT_PAISE
 
-    val flaggedRecords = remember(summary) {
-        summary.employeeResults.filter { it.approvalFlags.isNotEmpty() }.take(5)
+    val reviewMap = remember(snapshot.employeeReviews, run.runId) {
+        snapshot.employeeReviews.filter { it.runId == run.runId }.associateBy { it.employeeId }
+    }
+    val readyResults = remember(summary) { summary.employeeResults.filter { it.readiness == EmployeeReadiness.READY } }
+    val reviewedCount = remember(readyResults, reviewMap) {
+        readyResults.count { reviewMap[it.employee.employeeId]?.status == EmployeeReviewStatus.REVIEWED }
+    }
+    val remainingReview = (readyResults.size - reviewedCount).coerceAtLeast(0)
+
+    var filterTab by remember { mutableIntStateOf(0) } // 0=All, 1=To review, 2=Reviewed, 3=Pending, 4=Blocked
+    var deptIdx by remember { mutableIntStateOf(0) }
+    val deptOptions = listOf("All departments") + Department.entries.map { it.displayName }
+    var sortIdx by remember { mutableIntStateOf(0) }
+    val sortOptions = listOf("Name", "Employee ID", "Net high to low", "Net low to high")
+    var search by remember { mutableStateOf("") }
+
+    val filteredEmployees = remember(summary, reviewMap, filterTab, deptIdx, sortIdx, search) {
+        summary.employeeResults
+            .filter { res ->
+                val revStatus = reviewMap[res.employee.employeeId]?.status ?: EmployeeReviewStatus.TO_REVIEW
+                val matchesTab = when (filterTab) {
+                    1 -> res.readiness == EmployeeReadiness.READY && revStatus != EmployeeReviewStatus.REVIEWED
+                    2 -> revStatus == EmployeeReviewStatus.REVIEWED
+                    3 -> res.readiness == EmployeeReadiness.PENDING
+                    4 -> res.readiness == EmployeeReadiness.BLOCKED
+                    else -> true
+                }
+                val matchesDept = deptIdx == 0 || res.employee.department.displayName == deptOptions[deptIdx]
+                val q = search.trim().lowercase()
+                val matchesSearch = q.isEmpty() || res.employee.fullName.lowercase().contains(q) || res.employee.employeeId.lowercase().contains(q)
+                matchesTab && matchesDept && matchesSearch
+            }
+            .let { list ->
+                when (sortIdx) {
+                    1 -> list.sortedBy { it.employee.employeeId }
+                    2 -> list.sortedByDescending { it.netPayable }
+                    3 -> list.sortedBy { it.netPayable }
+                    else -> list.sortedBy { it.employee.fullName }
+                }
+            }
     }
 
-    var selectedFlagged by remember { mutableStateOf<EmployeeCalculationResult?>(null) }
     var showApproveConfirm by remember { mutableStateOf(false) }
     var showSendBackSheet by remember { mutableStateOf(false) }
     var sendBackReason by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var infoMsg by remember { mutableStateOf<String?>(null) }
 
     val excludedCount = summary.pendingCount + summary.blockedCount
     val statusTone = when (run.state) {
@@ -74,7 +113,7 @@ fun ApprovePayrollScreen(
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             ClipboardChartCard {
                 Row(
@@ -82,47 +121,105 @@ fun ApprovePayrollScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Text(run.runId, style = PayStripTypography.Code, color = colors.muted)
                     HospitalTag(run.state.displayName, statusTone)
                 }
                 Text(MoneyFormatter.formatInr(summary.netPayableTotal, includePaise), style = PayStripTypography.AmountHero, color = colors.ink)
-                Text("${summary.period.label}, ${summary.includedCount} included, $excludedCount excluded", style = PayStripTypography.Body, color = colors.muted)
+                Text("${summary.period.label}, ${summary.includedCount} included (${MoneyFormatter.formatInr(summary.grossEarningsTotal, includePaise)} gross, ${MoneyFormatter.formatInr(summary.totalDeductions, includePaise)} ded.), $excludedCount excluded", style = PayStripTypography.Caption, color = colors.muted)
             }
 
-            SectionBox {
-                KeyValueRow("Gross earnings", MoneyFormatter.formatInr(summary.grossEarningsTotal, includePaise), showTopDivider = false)
-                KeyValueRow("Deductions", MoneyFormatter.formatInr(summary.totalDeductions, includePaise))
-                KeyValueRow("Prepared by", summary.preparedBy)
-            }
+            StatusNoteBanner(
+                text = "Run gate: $reviewedCount of ${readyResults.size} ready employees reviewed. ${if (remainingReview > 0) "$remainingReview left to review." else "All ready staff verified."}",
+                tone = if (remainingReview == 0) TagTone.READY else TagTone.PENDING
+            )
 
-            CrossSectionHeader("Flagged records")
-            SectionBox {
-                flaggedRecords.forEachIndexed { idx, res ->
-                    if (idx > 0) HorizontalDivider(color = colors.line)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(role = Role.Button) { selectedFlagged = res }
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        StaffAvatarCanvas(res.employee.avatar, size = 44.dp, photoPath = res.employee.photoPath)
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(res.employee.fullName, style = PayStripTypography.BodyBold, color = colors.ink)
-                            Text(res.approvalFlags.firstOrNull().orEmpty(), style = PayStripTypography.Caption, color = colors.muted)
+            if (remainingReview > 0 && run.state != PayrollRunState.FINALIZED_LOCKED) {
+                TactileButton(
+                    text = "Mark all $remainingReview remaining as reviewed",
+                    style = TactileButtonStyle.SECONDARY,
+                    leadingIcon = Icons.Rounded.DoneAll,
+                    onClick = {
+                        viewModel.markAllReadyReviewed { res ->
+                            when (res) {
+                                is ActionResult.Success -> infoMsg = res.message
+                                is ActionResult.Failure -> errorMsg = res.message
+                            }
                         }
-                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
+                    }
+                )
+            }
+
+            FilterTabRow(
+                titles = listOf("All ${summary.totalStaffCount}", "To review $remainingReview", "Reviewed $reviewedCount", "Blocked $excludedCount"),
+                selectedIndex = when (filterTab) {
+                    3, 4 -> 3
+                    else -> filterTab
+                },
+                onSelect = { idx -> filterTab = if (idx == 3) 4 else idx }
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Box(modifier = Modifier.weight(1f)) {
+                    PayStripDropdownField("Department", deptOptions[deptIdx], deptOptions) { deptIdx = it }
+                }
+                Box(modifier = Modifier.weight(1f)) {
+                    PayStripDropdownField("Sort by", sortOptions[sortIdx], sortOptions) { sortIdx = it }
+                }
+            }
+
+            PayStripTextField("Search employee", search, { search = it }, placeholder = "Name or HSP-1001", leadingIcon = Icons.Rounded.Search)
+
+            CrossSectionHeader("Employees (${filteredEmployees.size} shown)")
+            if (filteredEmployees.isEmpty()) {
+                StatusNoteBanner("No employees match the selected filters.", TagTone.PENDING)
+            } else {
+                SectionBox {
+                    filteredEmployees.forEachIndexed { idx, res ->
+                        if (idx > 0) HorizontalDivider(color = colors.line)
+                        val rev = reviewMap[res.employee.employeeId]
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(role = Role.Button) { onOpenEmployeeReview(res.employee.employeeId) }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            StaffAvatarCanvas(res.employee.avatar, size = 42.dp, photoPath = res.employee.photoPath)
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(res.employee.fullName, style = PayStripTypography.BodyBold, color = colors.ink)
+                                Text("${res.employee.employeeId} • ${res.employee.department.displayName}", style = PayStripTypography.Caption, color = colors.muted)
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = if (res.readiness == EmployeeReadiness.READY) MoneyFormatter.formatInr(res.netPayable, includePaise) else "Excluded",
+                                    style = PayStripTypography.BodyBold,
+                                    color = colors.ink
+                                )
+                                val chipLabel = when {
+                                    res.readiness != EmployeeReadiness.READY -> res.readiness.displayName
+                                    rev?.status == EmployeeReviewStatus.REVIEWED -> "Reviewed"
+                                    rev?.status == EmployeeReviewStatus.FLAGGED -> "Flagged"
+                                    else -> "To review"
+                                }
+                                val chipTone = when {
+                                    res.readiness == EmployeeReadiness.BLOCKED || rev?.status == EmployeeReviewStatus.FLAGGED -> TagTone.BLOCKED
+                                    rev?.status == EmployeeReviewStatus.REVIEWED -> TagTone.READY
+                                    else -> TagTone.PENDING
+                                }
+                                HospitalTag(chipLabel, chipTone)
+                            }
+                        }
                     }
                 }
             }
 
             TactileButton("See $excludedCount excluded employees", style = TactileButtonStyle.SECONDARY, onClick = onOpenExceptions)
 
-            Text("Approval confirms you checked these figures. It does not finalize or pay.", style = PayStripTypography.Body, color = colors.ink)
+            Text("Approval confirms you verified these figures. It does not finalize or release payslips.", style = PayStripTypography.Caption, color = colors.muted)
 
-            if (errorMsg != null) {
-                StatusNoteBanner(errorMsg!!, TagTone.BLOCKED)
-            }
+            if (infoMsg != null) StatusNoteBanner(infoMsg!!, TagTone.READY)
+            if (errorMsg != null) StatusNoteBanner(errorMsg!!, TagTone.BLOCKED)
 
             if (run.state == PayrollRunState.APPROVED || run.state == PayrollRunState.FINALIZED_LOCKED) {
                 Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -144,31 +241,15 @@ fun ApprovePayrollScreen(
                     errorMsg = null
                     showSendBackSheet = true
                 })
-                TactileButton("Approve", leadingIcon = Icons.Rounded.VerifiedUser, modifier = Modifier.weight(1f), onClick = {
-                    errorMsg = null
-                    showApproveConfirm = true
-                })
-            }
-        }
-    }
-
-    if (selectedFlagged != null) {
-        val sel = selectedFlagged!!
-        ModalBottomSheet(onDismissRequest = { selectedFlagged = null }, containerColor = colors.card) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(sel.employee.fullName, style = PayStripTypography.PageTitle, color = colors.ink)
-                SectionBox {
-                    KeyValueRow("Recurring gross", MoneyFormatter.formatInr(sel.recurringGross, includePaise), showTopDivider = false)
-                    KeyValueRow("Overtime", MoneyFormatter.formatInr(sel.overtimeEarnings, includePaise))
-                    KeyValueRow("Deductions", MoneyFormatter.formatInr(sel.totalDeductions, includePaise))
-                    KeyValueRow("Net", MoneyFormatter.formatInr(sel.netPayable, includePaise))
-                }
-                Text(sel.approvalFlags.joinToString("; "), style = PayStripTypography.Body, color = colors.muted)
-                TactileButton("Close", style = TactileButtonStyle.SECONDARY, onClick = { selectedFlagged = null })
-                Spacer(Modifier.height(8.dp))
+                TactileButton(
+                    text = if (remainingReview > 0) "Approve ($remainingReview left)" else "Approve run",
+                    leadingIcon = Icons.Rounded.VerifiedUser,
+                    modifier = Modifier.weight(1.2f),
+                    onClick = {
+                        errorMsg = null
+                        showApproveConfirm = true
+                    }
+                )
             }
         }
     }

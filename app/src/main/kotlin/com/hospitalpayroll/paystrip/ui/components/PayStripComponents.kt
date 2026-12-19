@@ -227,11 +227,12 @@ fun CrossSectionHeader(text: String, modifier: Modifier = Modifier) {
             .semantics { heading() },
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = Icons.Rounded.LocalHospital,
-            contentDescription = null,
-            tint = if (colors.isDark) colors.primary else Color(0xFF0A6E69),
-            modifier = Modifier.size(16.dp)
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(16.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(if (colors.isDark) colors.primary else Color(0xFF0A6E69))
         )
         Spacer(Modifier.width(8.dp))
         Text(
@@ -335,16 +336,6 @@ fun TactileButton(
     }
 }
 
-private val HospitalTagShape = GenericShape { size, _ ->
-    val notch = 9f * (size.height / 24f)
-    moveTo(notch, 0f)
-    lineTo(size.width, 0f)
-    lineTo(size.width, size.height)
-    lineTo(notch, size.height)
-    lineTo(0f, size.height / 2f)
-    close()
-}
-
 @Composable
 fun HospitalTag(text: String, tone: TagTone, modifier: Modifier = Modifier) {
     val colors = LocalPayStripColors.current
@@ -355,9 +346,9 @@ fun HospitalTag(text: String, tone: TagTone, modifier: Modifier = Modifier) {
     }
     Row(
         modifier = modifier
-            .clip(HospitalTagShape)
+            .clip(RoundedCornerShape(6.dp))
             .background(bg)
-            .padding(start = 13.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+            .padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -406,34 +397,23 @@ fun ClipboardChartCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = LocalPayStripColors.current
-    Box(modifier = modifier.fillMaxWidth().padding(top = 12.dp)) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = colors.card,
-            border = BorderStroke(8.dp, if (colors.isDark) colors.primary else Color(0xFF0A6E69))
-        ) {
-            Column(
-                modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 24.dp, bottom = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                content = content
-            )
-        }
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset(y = (-10).dp)
-                .width(96.dp)
-                .height(24.dp)
-                .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
-                .background(colors.clipMetal)
-        ) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.line)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(6.dp)
-                    .background(colors.clipMetalDark)
+                    .height(4.dp)
+                    .background(if (colors.isDark) colors.primary else Color(0xFF0A6E69))
+            )
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                content = content
             )
         }
     }
@@ -897,45 +877,36 @@ fun RubberStampBadge(text: String, color: Color? = null) {
 
 @Composable
 fun HospitalSceneBanner(modifier: Modifier = Modifier) {
-    Canvas(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(145.dp)
+    val colors = LocalPayStripColors.current
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.line)
     ) {
-        val sx = size.width / 340f
-        val sy = size.height / 160f
-        scale(sx, sy, pivot = Offset.Zero) {
-            drawLine(Color(0xFF9CC9C2), Offset(0f, 150f), Offset(340f, 150f), strokeWidth = 4f)
-            drawRect(Color(0xFFCDE9E4), topLeft = Offset(40f, 62f), size = Size(60f, 88f))
-            drawRect(Color(0xFFCDE9E4), topLeft = Offset(240f, 62f), size = Size(60f, 88f))
-            drawRect(Color.White, topLeft = Offset(95f, 30f), size = Size(150f, 120f))
-            drawRect(Color(0xFF0A6E69), topLeft = Offset(95f, 30f), size = Size(150f, 120f), style = Stroke(3f))
-            drawRoundRect(Color(0xFF0A6E69), topLeft = Offset(146f, 14f), size = Size(48f, 44f), cornerRadius = CornerRadius(8f, 8f))
-            drawRect(Color.White, topLeft = Offset(164f, 22f), size = Size(12f, 28f))
-            drawRect(Color.White, topLeft = Offset(156f, 30f), size = Size(28f, 12f))
-            val winColor = Color(0xFF8FCBC3)
-            listOf(
-                Offset(108f, 70f), Offset(140f, 70f), Offset(178f, 70f), Offset(210f, 70f),
-                Offset(108f, 102f), Offset(210f, 102f)
-            ).forEach { pos -> drawRect(winColor, pos, Size(22f, 18f)) }
-            listOf(
-                Offset(52f, 78f), Offset(74f, 78f), Offset(250f, 78f), Offset(272f, 78f)
-            ).forEach { pos -> drawRect(winColor, pos, Size(16f, 16f)) }
-            drawRect(Color(0xFFCDE9E4), topLeft = Offset(148f, 106f), size = Size(44f, 44f))
-            drawRect(Color(0xFF0A6E69), topLeft = Offset(148f, 106f), size = Size(44f, 44f), style = Stroke(3f))
-            drawLine(Color(0xFF0A6E69), Offset(170f, 106f), Offset(170f, 150f), strokeWidth = 3f)
-            drawLine(Color(0xFF6F5136), Offset(12f, 150f), Offset(12f, 120f), strokeWidth = 5f)
-            drawCircle(Color(0xFF4E9A62), radius = 14f, center = Offset(12f, 112f))
-            val amb = Path().apply {
-                moveTo(262f, 122f); lineTo(300f, 122f); lineTo(318f, 136f)
-                lineTo(318f, 148f); lineTo(262f, 148f); close()
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            HospitalCrossBadge(
+                size = 34.dp,
+                bgColor = colors.background,
+                crossColor = colors.primary,
+                borderColor = colors.line
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "City Care Hospital Payroll Office",
+                    style = PayStripTypography.BodyBold,
+                    color = colors.ink
+                )
+                Text(
+                    text = "Encrypted offline Realm vault & audit trail active",
+                    style = PayStripTypography.Caption,
+                    color = colors.muted
+                )
             }
-            drawPath(amb, Color.White)
-            drawPath(amb, Color(0xFF14282E), style = Stroke(2f))
-            drawLine(Color(0xFFC0362C), Offset(276f, 127f), Offset(276f, 141f), strokeWidth = 5f)
-            drawLine(Color(0xFFC0362C), Offset(269f, 134f), Offset(283f, 134f), strokeWidth = 5f)
-            drawCircle(Color(0xFF14282E), radius = 7f, center = Offset(274f, 149f))
-            drawCircle(Color(0xFF14282E), radius = 7f, center = Offset(306f, 149f))
         }
     }
 }

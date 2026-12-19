@@ -17,6 +17,8 @@
     <string name="nav_users">Users</string>
     <string name="nav_audit">Audit</string>
     <string name="nav_payslips">Payslips</string>
+    <string name="nav_calendar">Calendar</string>
+    <string name="nav_exports">Exports</string>
     <string name="payroll_inputs">Payroll inputs</string>
     <string name="approve_payroll">Approve payroll</string>
     <string name="finalize_payroll">Finalize payroll</string>

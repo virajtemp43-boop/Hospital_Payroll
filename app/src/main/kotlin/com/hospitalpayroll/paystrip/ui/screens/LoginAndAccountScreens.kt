@@ -218,6 +218,7 @@ fun ProfileScreen(
     onOpenNotices: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenStates: () -> Unit,
+    onOpenAboutDeveloper: () -> Unit = {},
     onSignedOut: () -> Unit
 ) {
     val colors = LocalPayStripColors.current
@@ -331,7 +332,22 @@ fun ProfileScreen(
                 KeyValueRow("Barcode ID", user.barcodeCode, useMonospaceValue = true)
                 KeyValueRow("Email", user.email.ifBlank { "Not set" })
                 KeyValueRow("Phone", user.phone.ifBlank { "Not set" })
-                KeyValueRow("Registered device", "${user.deviceLabel} (${snapshot.deviceId})")
+            }
+
+            CrossSectionHeader("Registered devices")
+            SectionBox {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = colors.primary)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(user.deviceLabel, style = PayStripTypography.BodyBold, color = colors.ink)
+                        Text("Device ID: ${snapshot.deviceId}", style = PayStripTypography.Caption, color = colors.muted)
+                    }
+                    HospitalTag("This phone", TagTone.READY)
+                }
             }
 
             CrossSectionHeader("Security and preferences")
@@ -394,6 +410,20 @@ fun ProfileScreen(
                     Icon(Icons.Rounded.HelpOutline, contentDescription = null, tint = colors.primary)
                     Spacer(Modifier.width(12.dp))
                     Text("Help with errors and offline use", style = PayStripTypography.BodyBold, color = colors.ink, modifier = Modifier.weight(1f))
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
+                }
+                HorizontalDivider(color = colors.line)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clickable(role = Role.Button, onClick = onOpenAboutDeveloper)
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Info, contentDescription = null, tint = colors.primary)
+                    Spacer(Modifier.width(12.dp))
+                    Text("About the developer", style = PayStripTypography.BodyBold, color = colors.ink, modifier = Modifier.weight(1f))
                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
                 }
             }
@@ -548,6 +578,7 @@ fun AppSettingsScreen(
     onOpenAuditLog: () -> Unit,
     onOpenUsers: () -> Unit,
     onOpenStates: () -> Unit,
+    onOpenAboutDeveloper: () -> Unit = {},
     onSignedOut: () -> Unit
 ) {
     val colors = LocalPayStripColors.current
@@ -729,6 +760,19 @@ fun AppSettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text("About The Pay Strip", style = PayStripTypography.BodyBold, color = colors.ink)
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
+                }
+                HorizontalDivider(color = colors.line)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clickable(role = Role.Button, onClick = onOpenAboutDeveloper)
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("About the developer", style = PayStripTypography.BodyBold, color = colors.ink)
                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
                 }
             }

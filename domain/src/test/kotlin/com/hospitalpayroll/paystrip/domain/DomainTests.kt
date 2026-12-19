@@ -6,6 +6,7 @@ import com.hospitalpayroll.paystrip.domain.engine.PayrollLifecycleStateMachine
 import com.hospitalpayroll.paystrip.domain.engine.TabularRowInput
 import com.hospitalpayroll.paystrip.domain.engine.TransitionOutcome
 import com.hospitalpayroll.paystrip.domain.engine.ValidationResult
+import com.hospitalpayroll.paystrip.domain.model.AttendanceDayState
 import com.hospitalpayroll.paystrip.domain.model.EmployeeReadiness
 import com.hospitalpayroll.paystrip.domain.model.ImportRowVerdict
 import com.hospitalpayroll.paystrip.domain.model.PayrollRunState
@@ -218,5 +219,25 @@ class DomainTests {
         val sample = BigDecimal("1234.56")
         assertEquals(BigDecimal("1235.00"), MoneyFormatter.applyRounding(sample, RoundingModeSetting.NEAREST_RUPEE))
         assertEquals(BigDecimal("1234.56"), MoneyFormatter.applyRounding(sample, RoundingModeSetting.EXACT_PAISE))
+    }
+
+    @Test
+    fun `archived employees are excluded from active run calculation and attendance states distinguish missing from absent`() {
+        val withArchived = CityCareSeedData.employees.map {
+            if (it.employeeId == "HSP-1002") it.copy(archived = true, archiveReason = "Resigned") else it
+        }
+        val summary = PayrollCalculationEngine.calculateRun(
+            period = CityCareSeedData.decemberPeriod,
+            run = CityCareSeedData.decemberRun,
+            employees = withArchived,
+            inputsByEmployeeId = CityCareSeedData.decemberInputs.associateBy { it.employeeId },
+            approvedArrearsByEmployeeId = emptyMap(),
+            rules = CityCareSeedData.defaultRules
+        )
+        assertEquals(47, summary.totalStaffCount)
+        assertTrue(summary.employeeResults.none { it.employee.employeeId == "HSP-1002" })
+        assertTrue(AttendanceDayState.NOT_RECORDED != AttendanceDayState.ABSENT)
+        assertEquals("?", AttendanceDayState.NOT_RECORDED.code)
+        assertEquals("✕", AttendanceDayState.ABSENT.code)
     }
 }

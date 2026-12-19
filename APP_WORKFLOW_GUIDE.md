@@ -53,7 +53,7 @@ All accounts use real salted **PBKDF2-HMAC-SHA256** (10,000 iterations) verifica
 ## 3. Core Technical & Security Architecture
 
 - **Offline NoSQL Database (MongoDB Realm):**
-  - Stored locally in `pay_strip_mongodb.realm` using `io.realm.kotlin:library-base:3.0.0` across 14 collections (`EmployeeRealm`, `SalaryRevisionRealm`, `PayPeriodRealm`, `PayrollRunRealm`, `PayrollInputRealm`, `ImportBatchRealm`, `PayslipRealm`, `ArrearsRealm`, `PayQuestionRealm`, `UserAccountRealm`, `AuditEventRealm`, `NoticeRealm`, `ComplianceRuleRealm`, `AppPreferencesRealm`).
+  - Stored locally in `pay_strip_mongodb.realm` (schema v2) using `io.realm.kotlin:library-base:3.0.0` across 20 collections (`EmployeeRealm`, `SalaryRevisionRealm`, `PayPeriodRealm`, `PayrollRunRealm`, `PayrollInputRealm`, `ImportBatchRealm`, `PayslipRealm`, `ArrearsRealm`, `PayQuestionRealm`, `UserAccountRealm`, `AuditEventRealm`, `NoticeRealm`, `ComplianceRuleRealm`, `AppPreferencesRealm`, `AttendanceDayRealm`, `AttendanceCorrectionRealm`, `EmployeeReviewRealm`, `DepartmentMetaRealm`, `ExportHistoryRealm`, `RecognitionRealm`).
   - Encrypted at rest with a 64-byte key generated and sealed via **Android Keystore (`AES/GCM/NoPadding`, `paystrip_session_aes256`)** inside `KeystoreCryptoHelper`.
 - **Financial Precision Engine (`:domain` module):**
   - Every rupee/paise calculation uses `BigDecimal` (`RoundingMode.HALF_UP`) supporting both `Nearest ₹1` and `Exact Paise (0.01)` rounding, Indian statutory PF/ESI/PT/TDS deductions, and Indian number grouping (`₹13,23,000`).
@@ -150,10 +150,28 @@ flowchart LR
 
 ### System Administration & Governance
 23. **Screen 08 — Admin Home (`Routes.ADMIN_HOME` / `AdminHomeScreen`):**
-    - Security & compliance overview: active users, locked accounts/failed logins, statutory rule summary, and shortcuts to User Management, Payroll Settings, and Audit Log.
+    - Live KPI summary (`Active staff`, `Archived`, `Users`, `Alerts`), Employees by Department breakdown, active run status, and launchpad for Users & Roles, Departments, Payroll Settings, Calculation Audit, New Notice, Export Center, and Audit Log.
 24. **Screen 09 — Users & Roles (`Routes.USERS_ROLES` / `UsersAndRolesScreen`):**
-    - Assign roles (`Operator`, `Approver`, `Admin`, `Employee`), add/activate staff users, revoke device sessions (`sessionRevoked`), and reset failed login counters (protected by App Lock confirmation).
+    - Two tabs: `People` (role management + session revoke/restore) and `Permission matrix` (clear table showing Employee, Operator, Approver, Admin capabilities and separation of duties).
 25. **Screen 10 — Audit Log (`Routes.AUDIT_LOG` / `AuditLogScreen`):**
-    - Immutable chronological log (persisted in `AuditEventRealm`) filtering authentication attempts, input imports, approvals, locks, profile updates, and compliance rule edits.
+    - Immutable chronological log (persisted in `AuditEventRealm`) filtering authentication attempts, input imports, approvals, locks, profile updates, sensitive reveals, and compliance rule edits.
 26. **Screen 11 — Payroll Settings (`Routes.PAYROLL_SETTINGS` / `PayrollSettingsScreen`):**
-    - Configure India statutory rates & caps (`PF %`, `PF wage ceiling`, `ESI %`, `ESI threshold`, `Professional Tax`, `TDS`, rounding mode `Nearest ₹1` / `Exact Paise`) persisted in `ComplianceRuleRealm`.
+    - Configure cycle, statutory sample rates (`PF`, `PT`, overtime rate), rounding mode (`Nearest rupee` / `Exact paise`), and separation-of-duties settings persisted in `ComplianceRuleRealm`.
+
+### Page 2 Upgrade Screens & Workflows
+27. **Attendance Calendar (`Routes.ATTENDANCE_CALENDAR` / `AttendanceCalendarScreen`):**
+    - 7-column monthly attendance calendar (`✓ Present`, `✕ Absent`, `PL Paid leave`, `UL Unpaid leave`, `WO Weekly off`, `PH Holiday`, `? Not recorded` — explicitly separating missing data from absence). Staff inspect any day and submit correction requests; Operators/Approvers accept or reject requests in MongoDB Realm.
+28. **Employee Review (`Routes.EMPLOYEE_REVIEW` / `EmployeeReviewScreen`) & Approver Run Gate (`ApprovePayrollScreen`):**
+    - Per-employee read-only review inside an active run showing payable days, recurring vs variable earnings, deductions, comparison with November net, and **`Mark reviewed`** or **`Flag for correction`** actions updating the Approval Run Gate (`X of 41 reviewed`).
+29. **Departments, Designations & Categories (`Routes.DEPARTMENTS` / `DepartmentsScreen`):**
+    - Managed organization lists backed by `DepartmentMetaRealm` with immutable codes and active-employee archive protection.
+30. **New Notice Composer (`Routes.NEW_NOTICE` / `NewNoticeScreen`):**
+    - Compose and preview targeted payroll announcements (`Normal / Important / Urgent`, target screen, acknowledgement toggle) saved directly to `NoticeRealm` and `AuditEventRealm`.
+31. **Export Center, Fields & Preview & Export History (`Routes.EXPORT_CENTER` / `ExportCenterScreen`):**
+    - 3-tab export workspace (`Configure`, `Preview`, `History`): select report type, department, CSV/PDF format, masked PAN/bank protection toggle, interactive column field selection, 5-row tabular preview, native `FileProvider` share, and persisted export history log.
+32. **Calculation Self-Audit (`Routes.CALCULATION_AUDIT` / `CalculationAuditScreen`):**
+    - Executes live domain verification checks across `PayrollCalculationEngine` & `ComplianceRuleSet` and exports a Calculation Audit CSV report.
+33. **Recognition (`Routes.RECOGNITION` / `RecognitionScreen`):**
+    - Appreciation notes explicitly decoupled from pay, rankings, attendance, leave, and overtime, with dispute/review submission.
+34. **About the Developer (`Routes.ABOUT_DEVELOPER` / `AboutDeveloperScreen`):**
+    - Displays developer & academic project credits (**Viraj Garach**, Atmiya University, B. Tech IT, Enrollment No. `240004022`), stack overview, and installed app version.

@@ -17,6 +17,8 @@
     <string name="nav_users">વપરાશકર્તાઓ</string>
     <string name="nav_audit">ઓડિટ</string>
     <string name="nav_payslips">પેસ્લિપ</string>
+    <string name="nav_calendar">કેલેન્ડર</string>
+    <string name="nav_exports">એક્સપોર્ટ</string>
     <string name="payroll_inputs">પેરોલ ઇનપુટ્સ</string>
     <string name="approve_payroll">પેરોલ મંજૂર કરો</string>
     <string name="finalize_payroll">પેરોલ ફાઇનલ કરો</string>

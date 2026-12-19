@@ -58,7 +58,10 @@ fun PayrollRunHomeScreen(
     onOpenQuestions: () -> Unit,
     onOpenPreview: () -> Unit,
     onOpenExceptions: () -> Unit,
-    onOpenEmployeeRecord: (String) -> Unit
+    onOpenEmployeeRecord: (String) -> Unit,
+    onOpenCalendar: () -> Unit = {},
+    onOpenExportCenter: () -> Unit = {},
+    onOpenCalculationAudit: () -> Unit = {}
 ) {
     val colors = LocalPayStripColors.current
     val summary = snapshot.activeSummary
@@ -150,6 +153,15 @@ fun PayrollRunHomeScreen(
                 QuickActionTile("Arrears", Icons.Rounded.Update, Modifier.weight(1f), onOpenArrears)
                 QuickActionTile("Payments", Icons.Rounded.Payments, Modifier.weight(1f), onOpenPayments)
                 QuickActionTile("Questions", Icons.Rounded.Forum, Modifier.weight(1f), onOpenQuestions)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                QuickActionTile("Calendar", Icons.Rounded.CalendarMonth, Modifier.weight(1f), onOpenCalendar)
+                QuickActionTile("Exceptions", Icons.Rounded.ReportProblem, Modifier.weight(1f), onOpenExceptions)
+                QuickActionTile("Exports", Icons.Rounded.TableChart, Modifier.weight(1f), onOpenExportCenter)
+                QuickActionTile("Rule audit", Icons.Rounded.FactCheck, Modifier.weight(1f), onOpenCalculationAudit)
             }
 
             FilterTabRow(

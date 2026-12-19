@@ -123,6 +123,7 @@ private fun PayStripShell(
             )
             UserRole.APPROVER -> listOf(
                 BottomNavItem(Routes.APPROVE, R.string.nav_approval, Icons.Rounded.VerifiedUser),
+                BottomNavItem(Routes.EXPORT_CENTER, R.string.nav_exports, Icons.Rounded.TableChart),
                 BottomNavItem(Routes.PROFILE, R.string.nav_account, Icons.Rounded.Badge)
             )
             UserRole.ADMIN -> listOf(
@@ -133,6 +134,7 @@ private fun PayStripShell(
             )
             UserRole.EMPLOYEE -> listOf(
                 BottomNavItem(Routes.MY_PAYSLIPS, R.string.nav_payslips, Icons.Rounded.Description),
+                BottomNavItem(Routes.ATTENDANCE_CALENDAR, R.string.nav_calendar, Icons.Rounded.CalendarMonth),
                 BottomNavItem(Routes.PROFILE, R.string.nav_account, Icons.Rounded.Badge)
             )
             null -> emptyList()
@@ -234,7 +236,10 @@ private fun PayStripShell(
                                 onOpenQuestions = { navController.navigate(Routes.PAY_QUESTIONS) },
                                 onOpenPreview = { navController.navigate(Routes.PREVIEW) },
                                 onOpenExceptions = { navController.navigate(Routes.EXCEPTIONS) },
-                                onOpenEmployeeRecord = { eid -> navController.navigate(Routes.employeeRecord(eid)) }
+                                onOpenEmployeeRecord = { eid -> navController.navigate(Routes.employeeRecord(eid)) },
+                                onOpenCalendar = { navController.navigate(Routes.ATTENDANCE_CALENDAR) },
+                                onOpenExportCenter = { navController.navigate(Routes.EXPORT_CENTER) },
+                                onOpenCalculationAudit = { navController.navigate(Routes.CALCULATION_AUDIT) }
                             )
                         }
 
@@ -258,7 +263,8 @@ private fun PayStripShell(
                                 onOpenNotices = { navController.navigate(Routes.NOTICES) },
                                 onOpenSettings = { navController.navigate(Routes.APP_SETTINGS) },
                                 onOpenExceptions = { navController.navigate(Routes.EXCEPTIONS) },
-                                onOpenFinalize = { navController.navigate(Routes.FINALIZE_LOCK) }
+                                onOpenFinalize = { navController.navigate(Routes.FINALIZE_LOCK) },
+                                onOpenEmployeeReview = { eid -> navController.navigate(Routes.employeeReview(eid)) }
                             )
                         }
 
@@ -291,6 +297,7 @@ private fun PayStripShell(
                                 onOpenNotices = { navController.navigate(Routes.NOTICES) },
                                 onOpenSettings = { navController.navigate(Routes.APP_SETTINGS) },
                                 onOpenStates = { navController.navigate(Routes.OFFLINE_ERRORS) },
+                                onOpenAboutDeveloper = { navController.navigate(Routes.ABOUT_DEVELOPER) },
                                 onSignedOut = {
                                     navController.navigate(Routes.LOGIN) {
                                         popUpTo(0) { inclusive = true }
@@ -318,7 +325,12 @@ private fun PayStripShell(
                                 onOpenSettings = { navController.navigate(Routes.APP_SETTINGS) },
                                 onOpenUsers = { navigateTop(Routes.USERS_ROLES) },
                                 onOpenPayrollSettings = { navController.navigate(Routes.PAYROLL_SETTINGS) },
-                                onOpenAuditLog = { navigateTop(Routes.AUDIT_LOG) }
+                                onOpenAuditLog = { navigateTop(Routes.AUDIT_LOG) },
+                                onOpenDepartments = { navController.navigate(Routes.DEPARTMENTS) },
+                                onOpenNewNotice = { navController.navigate(Routes.NEW_NOTICE) },
+                                onOpenExportCenter = { navController.navigate(Routes.EXPORT_CENTER) },
+                                onOpenCalculationAudit = { navController.navigate(Routes.CALCULATION_AUDIT) },
+                                onOpenAboutDeveloper = { navController.navigate(Routes.ABOUT_DEVELOPER) }
                             )
                         }
 
@@ -415,9 +427,12 @@ private fun PayStripShell(
                         composable(Routes.MY_PAYSLIPS) {
                             MyPayslipsScreen(
                                 snapshot = snap,
+                                viewModel = viewModel,
                                 onOpenNotices = { navController.navigate(Routes.NOTICES) },
                                 onOpenSettings = { navController.navigate(Routes.APP_SETTINGS) },
-                                onOpenPayslipDetail = { sid -> navController.navigate(Routes.payslip(sid)) }
+                                onOpenPayslipDetail = { sid -> navController.navigate(Routes.payslip(sid)) },
+                                onOpenCalendar = { navController.navigate(Routes.ATTENDANCE_CALENDAR) },
+                                onOpenRecognition = { navController.navigate(Routes.RECOGNITION) }
                             )
                         }
 
@@ -427,7 +442,8 @@ private fun PayStripShell(
                                 snapshot = snap,
                                 viewModel = viewModel,
                                 onOpenNotices = { navController.navigate(Routes.NOTICES) },
-                                onOpenSettings = { navController.navigate(Routes.APP_SETTINGS) }
+                                onOpenSettings = { navController.navigate(Routes.APP_SETTINGS) },
+                                onOpenExportCenter = { navController.navigate(Routes.EXPORT_CENTER) }
                             )
                         }
 
@@ -467,6 +483,7 @@ private fun PayStripShell(
                                         "preview" -> navController.navigate(Routes.PREVIEW)
                                         "users" -> navController.navigate(Routes.USERS_ROLES)
                                         "my_payslips" -> navController.navigate(Routes.MY_PAYSLIPS)
+                                        "calendar" -> navController.navigate(Routes.ATTENDANCE_CALENDAR)
                                     }
                                 }
                             )
@@ -510,6 +527,7 @@ private fun PayStripShell(
                                 onOpenAuditLog = { navController.navigate(Routes.AUDIT_LOG) },
                                 onOpenUsers = { navController.navigate(Routes.USERS_ROLES) },
                                 onOpenStates = { navController.navigate(Routes.OFFLINE_ERRORS) },
+                                onOpenAboutDeveloper = { navController.navigate(Routes.ABOUT_DEVELOPER) },
                                 onSignedOut = {
                                     navController.navigate(Routes.LOGIN) {
                                         popUpTo(0) { inclusive = true }
@@ -545,6 +563,100 @@ private fun PayStripShell(
                             PayQuestionsScreen(
                                 snapshot = snap,
                                 viewModel = viewModel,
+                                onBack = { navController.popBackStack() },
+                                onOpenNotices = { navController.navigate(Routes.NOTICES) },
+                                onOpenSettings = { navController.navigate(Routes.APP_SETTINGS) }
+                            )
+                        }
+
+                        // Page 2 New Screens
+                        composable(Routes.ATTENDANCE_CALENDAR) {
+                            AttendanceCalendarScreen(
+                                snapshot = snap,
+                                viewModel = viewModel,
+                                onBack = {
+                                    if (!navController.popBackStack()) {
+                                        user?.let { navigateTop(Routes.homeForRole(it.role)) }
+                                    }
+                                },
+                                onOpenNotices = { navController.navigate(Routes.NOTICES) },
+                                onOpenSettings = { navController.navigate(Routes.APP_SETTINGS) }
+                            )
+                        }
+
+                        composable(Routes.RECOGNITION) {
+                            RecognitionScreen(
+                                snapshot = snap,
+                                viewModel = viewModel,
+                                onBack = { navController.popBackStack() },
+                                onOpenNotices = { navController.navigate(Routes.NOTICES) },
+                                onOpenSettings = { navController.navigate(Routes.APP_SETTINGS) }
+                            )
+                        }
+
+                        composable(
+                            route = Routes.EMPLOYEE_REVIEW,
+                            arguments = listOf(navArgument("id") { type = NavType.StringType })
+                        ) { entry ->
+                            val eid = entry.arguments?.getString("id").orEmpty()
+                            EmployeeReviewScreen(
+                                employeeId = eid,
+                                snapshot = snap,
+                                viewModel = viewModel,
+                                onBack = { navController.popBackStack() },
+                                onOpenNotices = { navController.navigate(Routes.NOTICES) },
+                                onOpenSettings = { navController.navigate(Routes.APP_SETTINGS) },
+                                onOpenExceptions = { navController.navigate(Routes.EXCEPTIONS) }
+                            )
+                        }
+
+                        composable(Routes.DEPARTMENTS) {
+                            DepartmentsScreen(
+                                snapshot = snap,
+                                viewModel = viewModel,
+                                onBack = { navController.popBackStack() },
+                                onOpenNotices = { navController.navigate(Routes.NOTICES) },
+                                onOpenSettings = { navController.navigate(Routes.APP_SETTINGS) }
+                            )
+                        }
+
+                        composable(Routes.NEW_NOTICE) {
+                            NewNoticeScreen(
+                                snapshot = snap,
+                                viewModel = viewModel,
+                                onBack = { navController.popBackStack() },
+                                onOpenNotices = { navController.navigate(Routes.NOTICES) },
+                                onOpenSettings = { navController.navigate(Routes.APP_SETTINGS) }
+                            )
+                        }
+
+                        composable(Routes.EXPORT_CENTER) {
+                            ExportCenterScreen(
+                                snapshot = snap,
+                                viewModel = viewModel,
+                                onBack = {
+                                    if (!navController.popBackStack()) {
+                                        user?.let { navigateTop(Routes.homeForRole(it.role)) }
+                                    }
+                                },
+                                onOpenNotices = { navController.navigate(Routes.NOTICES) },
+                                onOpenSettings = { navController.navigate(Routes.APP_SETTINGS) }
+                            )
+                        }
+
+                        composable(Routes.CALCULATION_AUDIT) {
+                            CalculationAuditScreen(
+                                snapshot = snap,
+                                viewModel = viewModel,
+                                onBack = { navController.popBackStack() },
+                                onOpenNotices = { navController.navigate(Routes.NOTICES) },
+                                onOpenSettings = { navController.navigate(Routes.APP_SETTINGS) }
+                            )
+                        }
+
+                        composable(Routes.ABOUT_DEVELOPER) {
+                            AboutDeveloperScreen(
+                                snapshot = snap,
                                 onBack = { navController.popBackStack() },
                                 onOpenNotices = { navController.navigate(Routes.NOTICES) },
                                 onOpenSettings = { navController.navigate(Routes.APP_SETTINGS) }

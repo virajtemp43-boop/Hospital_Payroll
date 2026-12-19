@@ -18,7 +18,7 @@ import java.math.BigDecimal
 
 /**
  * Pure, deterministic payroll calculation engine.
- * Independent of Android UI, Room, and file parsers.
+ * Independent of Android UI, MongoDB Realm, and file parsers.
  */
 object PayrollCalculationEngine {
 
@@ -30,7 +30,7 @@ object PayrollCalculationEngine {
         approvedArrearsByEmployeeId: Map<String, List<ArrearsAdjustment>>,
         rules: ComplianceRuleSet
     ): PayrollRunCalculationSummary {
-        val employeeResults = employees.map { emp ->
+        val employeeResults = employees.filter { !it.archived }.map { emp ->
             calculateEmployee(
                 period = period,
                 employee = emp,

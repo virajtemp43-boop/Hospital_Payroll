@@ -30,9 +30,20 @@ object Routes {
     const val PAYMENTS = "payments"             // 25. Payments
     const val PAY_QUESTIONS = "pay_questions"   // 26. Pay questions
 
+    // Page 2 Upgrade Routes
+    const val ATTENDANCE_CALENDAR = "attendance_calendar"
+    const val RECOGNITION = "recognition"
+    const val EMPLOYEE_REVIEW = "employee_review/{id}"
+    const val DEPARTMENTS = "departments"
+    const val NEW_NOTICE = "new_notice"
+    const val EXPORT_CENTER = "export_center"
+    const val CALCULATION_AUDIT = "calculation_audit"
+    const val ABOUT_DEVELOPER = "about_developer"
+
     fun payslip(id: String) = "payslip/$id"
     fun employeeRecord(id: String) = "employee/$id"
     fun salaryStructure(id: String) = "salary/$id"
+    fun employeeReview(id: String) = "employee_review/$id"
 
     fun homeForRole(role: UserRole): String = when (role) {
         UserRole.EMPLOYEE -> MY_PAYSLIPS

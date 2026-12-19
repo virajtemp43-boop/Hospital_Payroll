@@ -185,7 +185,9 @@ data class EmployeePayrollProfile(
     val effectiveFrom: LocalDate,
     val avatar: AvatarVisual,
     val hasMissingEffectiveDateRevision: Boolean = false,
-    val proposedRevisionAmount: BigDecimal? = null
+    val proposedRevisionAmount: BigDecimal? = null,
+    val archived: Boolean = false,
+    val archiveReason: String? = null
 ) {
     val recurringGross: BigDecimal get() = basicSalary.add(allowances)
 }
@@ -391,6 +393,12 @@ data class AuditEventRecord(
     val avatar: AvatarVisual
 )
 
+enum class NoticePriority(val displayName: String) {
+    NORMAL("Normal"),
+    IMPORTANT("Important"),
+    URGENT("Urgent")
+}
+
 data class AppNoticeRecord(
     val id: String,
     val title: String,
@@ -398,7 +406,97 @@ data class AppNoticeRecord(
     val statusTag: String?,
     val isActionNeeded: Boolean,
     val isRead: Boolean,
-    val targetRoute: String
+    val targetRoute: String,
+    val priority: NoticePriority = NoticePriority.NORMAL,
+    val requiresAck: Boolean = false,
+    val acknowledged: Boolean = false
+)
+
+enum class AttendanceDayState(val code: String, val displayName: String) {
+    PRESENT("✓", "Present"),
+    ABSENT("✕", "Absent"),
+    PAID_LEAVE("PL", "Paid leave"),
+    UNPAID_LEAVE("UL", "Unpaid leave"),
+    WEEKLY_OFF("WO", "Weekly off"),
+    PUBLIC_HOLIDAY("PH", "Public holiday"),
+    NOT_RECORDED("?", "Not recorded")
+}
+
+enum class CorrectionRequestStatus(val displayName: String) {
+    UNDER_REVIEW("Under review"),
+    ACCEPTED("Accepted"),
+    REJECTED("Rejected")
+}
+
+data class AttendanceDayRecord(
+    val id: String,
+    val employeeId: String,
+    val dateIso: String,
+    val periodId: String,
+    val state: AttendanceDayState,
+    val sourceLabel: String,
+    val verificationLabel: String
+)
+
+data class AttendanceCorrectionRequest(
+    val id: String,
+    val employeeId: String,
+    val employeeName: String,
+    val dateIso: String,
+    val dateLabel: String,
+    val requestedState: AttendanceDayState,
+    val reason: String,
+    val status: CorrectionRequestStatus,
+    val reviewerNote: String? = null
+)
+
+enum class EmployeeReviewStatus(val displayName: String) {
+    TO_REVIEW("To review"),
+    REVIEWED("Reviewed"),
+    FLAGGED("Flagged")
+}
+
+data class EmployeeReviewRecord(
+    val id: String,
+    val runId: String,
+    val employeeId: String,
+    val status: EmployeeReviewStatus,
+    val reviewerName: String?,
+    val comment: String?,
+    val updatedAtLabel: String
+)
+
+data class DepartmentMetaRecord(
+    val code: String,
+    val name: String,
+    val kind: String, // "DEPARTMENT", "DESIGNATION", "CATEGORY"
+    val parentDepartment: String = "",
+    val description: String = "",
+    val active: Boolean = true
+)
+
+data class ExportHistoryRecord(
+    val id: String,
+    val reportTitle: String,
+    val format: String,
+    val recordCount: Int,
+    val createdBy: String,
+    val timestampLabel: String,
+    val resultStatus: String,
+    val filePath: String? = null
+)
+
+data class RecognitionRecord(
+    val id: String,
+    val employeeId: String,
+    val employeeName: String,
+    val category: String,
+    val note: String,
+    val approvedBy: String,
+    val dateLabel: String,
+    val periodLabel: String,
+    val disputed: Boolean = false,
+    val disputeReason: String? = null
 )
 
 data class ImportPreviewRow(

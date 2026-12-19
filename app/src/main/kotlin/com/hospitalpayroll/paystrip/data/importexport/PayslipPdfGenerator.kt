@@ -187,6 +187,59 @@ object PayslipPdfGenerator {
         file
     }
 
+    fun exportCustomTable(
+        context: Context,
+        title: String,
+        headers: List<String>,
+        rows: List<List<String>>,
+        format: String
+    ): Result<File> = runCatching {
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val safeName = title.replace(Regex("[^A-Za-z0-9_-]"), "_").take(36)
+        if (format.equals("PDF", ignoreCase = true)) {
+            val file = File(dir, "${safeName}_${System.currentTimeMillis() % 10000}.pdf")
+            val doc = PdfDocument()
+            val titlePaint = Paint().apply { color = Color.rgb(10, 92, 90); textSize = 15f; isFakeBoldText = true }
+            val hdrPaint = Paint().apply { color = Color.rgb(20, 33, 61); textSize = 9.5f; isFakeBoldText = true }
+            val rowPaint = Paint().apply { color = Color.rgb(40, 50, 70); textSize = 9f }
+            val colWidth = 515f / headers.size.coerceAtLeast(1)
+            val rowsPerPage = 28
+            val chunks = rows.ifEmpty { listOf(listOf("No rows")) }.chunked(rowsPerPage)
+            chunks.forEachIndexed { pageIdx, chunk ->
+                val pageInfo = PdfDocument.PageInfo.Builder(595, 842, pageIdx + 1).create()
+                val page = doc.startPage(pageInfo)
+                val c = page.canvas
+                c.drawColor(Color.WHITE)
+                c.drawText("City Care Hospital — $title", 40f, 44f, titlePaint)
+                var y = 78f
+                headers.forEachIndexed { ci, h ->
+                    c.drawText(h.take(16), 40f + ci * colWidth, y, hdrPaint)
+                }
+                y += 18f
+                chunk.forEach { r ->
+                    r.forEachIndexed { ci, v ->
+                        c.drawText(v.take(18), 40f + ci * colWidth, y, rowPaint)
+                    }
+                    y += 22f
+                }
+                doc.finishPage(page)
+            }
+            FileOutputStream(file).use { doc.writeTo(it) }
+            doc.close()
+            file
+        } else {
+            val ext = if (format.equals("XLSX", ignoreCase = true)) "csv" else "csv"
+            val file = File(dir, "${safeName}_${System.currentTimeMillis() % 10000}.$ext")
+            val sb = StringBuilder()
+            sb.appendLine(headers.joinToString(",") { csvSafe(it) })
+            rows.forEach { r ->
+                sb.appendLine(r.joinToString(",") { csvSafe(it) })
+            }
+            file.writeText(sb.toString(), StandardCharsets.UTF_8)
+            file
+        }
+    }
+
     fun shareFile(context: Context, file: File, mimeType: String, title: String) {
         val uri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {
