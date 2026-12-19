@@ -1,12 +1,20 @@
 package com.hospitalpayroll.paystrip.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -15,14 +23,19 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hospitalpayroll.paystrip.BuildConfig
 import com.hospitalpayroll.paystrip.R
 import com.hospitalpayroll.paystrip.data.repository.ActionResult
 import com.hospitalpayroll.paystrip.data.repository.PayrollAppSnapshot
@@ -32,6 +45,7 @@ import com.hospitalpayroll.paystrip.ui.MainViewModel
 import com.hospitalpayroll.paystrip.ui.components.*
 import com.hospitalpayroll.paystrip.ui.theme.LocalPayStripColors
 import com.hospitalpayroll.paystrip.ui.theme.PayStripTypography
+import com.hospitalpayroll.paystrip.ui.theme.appStr
 
 /**
  * Screen 05: Real PBKDF2 Authentication & Staff Account Activation
@@ -40,7 +54,8 @@ import com.hospitalpayroll.paystrip.ui.theme.PayStripTypography
 @Composable
 fun LoginScreen(
     viewModel: MainViewModel,
-    onSignedIn: (UserRole) -> Unit
+    onSignedIn: (UserRole) -> Unit,
+    onOpenAbout: () -> Unit = {}
 ) {
     val colors = LocalPayStripColors.current
     var modeTab by remember { mutableIntStateOf(0) } // 0 = Sign in, 1 = Activate Staff ID
@@ -51,19 +66,19 @@ fun LoginScreen(
     var busy by remember { mutableStateOf(false) }
 
     val quickAccounts = listOf(
-        "Operator" to "HSP-1001",
-        "Approver" to "HSP-1004",
-        "Admin" to "HSP-1016",
-        "Employee" to "HSP-1014"
+        UserRole.OPERATOR.localizedLabel() to "HSP-1001",
+        UserRole.APPROVER.localizedLabel() to "HSP-1004",
+        localizedText("Multi-role", "મલ્ટી-રોલ") to "HSP-1027",
+        UserRole.ADMIN.localizedLabel() to "HSP-1016",
+        UserRole.EMPLOYEE.localizedLabel() to "HSP-1014"
     )
 
-    val sampleAvatars = remember {
-        val byDept = CityCareSeedData.employees.associateBy { it.department }
+    val sampleAvatars = CityCareSeedData.employees.associateBy { it.department }.let { byDept ->
         listOf(
-            Department.NURSING.displayName to byDept.getValue(Department.NURSING).avatar,
-            Department.LABORATORY.displayName to byDept.getValue(Department.LABORATORY).avatar,
-            Department.PHARMACY.displayName to byDept.getValue(Department.PHARMACY).avatar,
-            "Accounts" to byDept.getValue(Department.ADMINISTRATION).avatar
+            Department.NURSING.localizedLabel() to byDept.getValue(Department.NURSING).avatar,
+            Department.LABORATORY.localizedLabel() to byDept.getValue(Department.LABORATORY).avatar,
+            Department.PHARMACY.localizedLabel() to byDept.getValue(Department.PHARMACY).avatar,
+            appStr(R.string.accounts_label) to byDept.getValue(Department.ADMINISTRATION).avatar
         )
     }
 
@@ -71,7 +86,7 @@ fun LoginScreen(
         containerColor = colors.background,
         topBar = {
             HospitalTopBar(
-                title = stringResource(R.string.app_name),
+                title = appStr(R.string.app_name),
                 unreadNoticeCount = 0,
                 showBack = false
             )
@@ -103,23 +118,23 @@ fun LoginScreen(
             }
 
             FilterTabRow(
-                titles = listOf("Sign in", "Activate Staff ID"),
+                titles = listOf(appStr(R.string.sign_in), appStr(R.string.activate_staff_id)),
                 selectedIndex = modeTab,
                 onSelect = { modeTab = it; errorMsg = null }
             )
 
             Text(
                 text = if (modeTab == 0) {
-                    "City Care Hospital payroll sign-in (PBKDF2 + Keystore secured)."
+                    appStr(R.string.login_subtitle)
                 } else {
-                    "First-time staff activation for any hospital employee ID (HSP-1001..HSP-1048)."
+                    appStr(R.string.activate_subtitle)
                 },
                 style = PayStripTypography.Body,
                 color = colors.ink
             )
 
             PayStripTextField(
-                label = stringResource(R.string.staff_id),
+                label = appStr(R.string.staff_id),
                 value = staffId,
                 onValueChange = { staffId = it; errorMsg = null },
                 placeholder = "HSP-1001",
@@ -127,7 +142,7 @@ fun LoginScreen(
             )
 
             PayStripTextField(
-                label = if (modeTab == 0) stringResource(R.string.password) else "Create password (8+ chars, letter + number)",
+                label = if (modeTab == 0) appStr(R.string.password) else appStr(R.string.create_password_hint),
                 value = password,
                 onValueChange = { password = it; errorMsg = null },
                 visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
@@ -137,7 +152,7 @@ fun LoginScreen(
                     IconButton(onClick = { showPassword = !showPassword }) {
                         Icon(
                             imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                            contentDescription = if (showPassword) stringResource(R.string.hide_password) else stringResource(R.string.show_password),
+                            contentDescription = if (showPassword) appStr(R.string.hide_password) else appStr(R.string.show_password),
                             tint = colors.muted
                         )
                     }
@@ -150,9 +165,9 @@ fun LoginScreen(
 
             TactileButton(
                 text = when {
-                    busy -> stringResource(R.string.signing_in)
-                    modeTab == 0 -> stringResource(R.string.sign_in)
-                    else -> "Activate and sign in"
+                    busy -> appStr(R.string.signing_in)
+                    modeTab == 0 -> appStr(R.string.sign_in)
+                    else -> appStr(R.string.activate_and_sign_in)
                 },
                 enabled = !busy,
                 leadingIcon = if (modeTab == 0) Icons.Rounded.Login else Icons.Rounded.PersonAdd,
@@ -178,7 +193,7 @@ fun LoginScreen(
 
             if (modeTab == 0) {
                 Text(
-                    text = "Quick-fill demo staff IDs (default password: Pass@1234):",
+                    text = appStr(R.string.quick_fill_caption),
                     style = PayStripTypography.Caption,
                     color = colors.muted
                 )
@@ -202,12 +217,23 @@ fun LoginScreen(
                     }
                 }
             }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                TextButton(onClick = onOpenAbout) {
+                    Icon(Icons.Rounded.Info, contentDescription = null, tint = colors.primary, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(appStr(R.string.about_dev_project_ver, BuildConfig.VERSION_NAME), color = colors.primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
         }
     }
 }
 
 /**
- * Screen 06: Upgraded Profile / Editable Identity + Photo + Barcode + QR Pass
+ * Screen 06 (Phase 2 Upgraded): Profile / Multi-Role Context Switcher / Photo Preview / Registered Device Drawer
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -218,18 +244,23 @@ fun ProfileScreen(
     onOpenNotices: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenStates: () -> Unit,
-    onOpenAboutDeveloper: () -> Unit = {},
+    onOpenAbout: () -> Unit = {},
+    onOpenRecognition: () -> Unit = {},
+    onRoleSwitched: (UserRole) -> Unit = {},
     onSignedOut: () -> Unit
 ) {
     val colors = LocalPayStripColors.current
+    val context = LocalContext.current
     val user = snapshot.currentUser ?: return
     val emp = remember(snapshot.employees, user.staffId) {
         snapshot.employees.firstOrNull { it.employeeId == user.staffId }
     }
 
     var showSignOutSheet by remember { mutableStateOf(false) }
-    var showDeviceSheet by remember { mutableStateOf(false) }
     var showEditIdentitySheet by remember { mutableStateOf(false) }
+    var showPhotoActionSheet by remember { mutableStateOf(false) }
+    var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedDevice by remember { mutableStateOf<RegisteredDeviceInfo?>(null) }
     var showQrSheet by remember { mutableStateOf(false) }
     var showPasswordSheet by remember { mutableStateOf(false) }
 
@@ -249,16 +280,22 @@ fun ProfileScreen(
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) {
-            viewModel.updateOwnProfile(
-                fullName = user.fullName,
-                email = user.email,
-                phone = user.phone,
-                pickedImageUri = uri
-            ) { res ->
-                statusBanner = when (res) {
-                    is ActionResult.Success -> "Profile photo updated." to TagTone.READY
-                    is ActionResult.Failure -> res.message to TagTone.BLOCKED
-                }
+            pendingPhotoUri = uri
+        }
+    }
+    val fallbackGalleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) {
+            pendingPhotoUri = uri
+        }
+    }
+    val launchGalleryPicker: () -> Unit = {
+        runCatching {
+            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }.onFailure {
+            runCatching {
+                fallbackGalleryPicker.launch("image/*")
+            }.onFailure { err ->
+                statusBanner = (err.message ?: "Unable to open photo gallery on this device.") to TagTone.BLOCKED
             }
         }
     }
@@ -267,8 +304,8 @@ fun ProfileScreen(
         containerColor = colors.background,
         topBar = {
             HospitalTopBar(
-                title = stringResource(R.string.nav_account),
-                unreadNoticeCount = snapshot.notices.count { !it.isRead },
+                title = appStr(R.string.nav_account),
+                unreadNoticeCount = snapshot.noticesForCurrentUser().count { !it.isRead },
                 showBack = true,
                 onBack = onBack,
                 onNoticesClick = onOpenNotices,
@@ -285,16 +322,14 @@ fun ProfileScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             HospitalIdBadge(
-                hospitalName = stringResource(R.string.hospital_name),
+                hospitalName = appStr(R.string.hospital_name),
                 fullName = user.fullName,
-                subtitle = "${user.role.label} • ${emp?.designation ?: "Hospital Staff"} • ${emp?.department?.displayName ?: "General"}",
+                subtitle = "${user.activeRole.localizedLabel()} • ${emp?.designation ?: "Hospital Staff"} • ${emp?.department?.localizedLabel() ?: emp?.displayDepartmentName ?: "General"}",
                 staffCode = user.barcodeCode,
                 barcodePayload = user.barcodeCode,
                 avatar = user.avatar,
                 photoPath = user.photoPath,
-                onEditPhotoClick = {
-                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                },
+                onEditPhotoClick = { showPhotoActionSheet = true },
                 onShowQrClick = { showQrSheet = true }
             )
 
@@ -302,9 +337,44 @@ fun ProfileScreen(
                 StatusNoteBanner(statusBanner!!.first, statusBanner!!.second)
             }
 
+            if (user.effectiveRoles.size > 1) {
+                CrossSectionHeader(appStr(R.string.role_workspace_context))
+                SectionBox {
+                    Column(modifier = Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            appStr(R.string.assigned_roles_desc, user.rolesSummary),
+                            style = PayStripTypography.Caption,
+                            color = colors.muted
+                        )
+                        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            user.effectiveRoles.sortedBy { it.ordinal }.forEach { r ->
+                                FilterChip(
+                                    selected = user.activeRole == r,
+                                    onClick = {
+                                        if (user.activeRole != r) {
+                                            viewModel.switchActiveRole(r) { res ->
+                                                when (res) {
+                                                    is ActionResult.Success -> {
+                                                        statusBanner = res.message to TagTone.READY
+                                                        onRoleSwitched(r)
+                                                    }
+                                                    is ActionResult.Failure -> statusBanner = res.message to TagTone.BLOCKED
+                                                }
+                                            }
+                                        }
+                                    },
+                                    label = { Text(r.localizedLabel()) },
+                                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = colors.primary, selectedLabelColor = colors.onPrimary)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 TactileButton(
-                    text = "Edit identity",
+                    text = appStr(R.string.edit_identity),
                     style = TactileButtonStyle.SECONDARY,
                     leadingIcon = Icons.Rounded.Edit,
                     modifier = Modifier.weight(1f),
@@ -317,60 +387,75 @@ fun ProfileScreen(
                     }
                 )
                 TactileButton(
-                    text = "Edit photo",
+                    text = appStr(R.string.edit_photo),
                     style = TactileButtonStyle.SECONDARY,
                     leadingIcon = Icons.Rounded.PhotoCamera,
                     modifier = Modifier.weight(1f),
-                    onClick = {
-                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }
+                    onClick = { showPhotoActionSheet = true }
                 )
             }
 
-            if (!user.photoPath.isNullOrBlank()) {
-                TactileButton(
-                    text = "Remove photo, use hospital avatar",
-                    style = TactileButtonStyle.SECONDARY,
-                    leadingIcon = Icons.Rounded.HideImage,
-                    onClick = {
-                        viewModel.updateOwnProfile(user.fullName, user.email, user.phone, clearPhoto = true) { res ->
-                            statusBanner = when (res) {
-                                is ActionResult.Success -> "Photo removed; hospital avatar restored." to TagTone.READY
-                                is ActionResult.Failure -> res.message to TagTone.BLOCKED
+            CrossSectionHeader(appStr(R.string.my_identity_details))
+            SectionBox {
+                KeyValueRow(appStr(R.string.staff_code), user.staffId, showTopDivider = false, useMonospaceValue = true)
+                KeyValueRow(appStr(R.string.barcode_id), user.barcodeCode, useMonospaceValue = true)
+                KeyValueRow(appStr(R.string.email), user.email.ifBlank { appStr(R.string.not_set) })
+                KeyValueRow(appStr(R.string.phone), user.phone.ifBlank { appStr(R.string.not_set) })
+                KeyValueRow(appStr(R.string.assigned_roles), user.rolesSummary)
+            }
+
+            CrossSectionHeader(appStr(R.string.registered_devices_count, user.registeredDevices.size))
+            SectionBox {
+                user.registeredDevices.forEachIndexed { idx, dev ->
+                    if (idx > 0) HorizontalDivider(color = colors.line)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(role = Role.Button) { selectedDevice = dev }
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (dev.isCurrentDevice) Icons.Rounded.PhoneAndroid else Icons.Rounded.Devices,
+                            contentDescription = null,
+                            tint = if (dev.isCurrentDevice) colors.primary else colors.muted,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = dev.shortLabel,
+                                    style = PayStripTypography.BodyBold,
+                                    color = colors.ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                )
+                                if (dev.isCurrentDevice) {
+                                    HospitalTag(appStr(R.string.this_phone), TagTone.READY)
+                                }
                             }
+                            Text(
+                                text = dev.fullDescription,
+                                style = PayStripTypography.Caption,
+                                color = colors.muted,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${dev.deviceId} • ${dev.lastActiveLabel}",
+                                style = PayStripTypography.Caption,
+                                color = colors.primary
+                            )
                         }
+                        Spacer(Modifier.width(8.dp))
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = appStr(R.string.device_details), tint = colors.muted)
                     }
-                )
-            }
-
-            CrossSectionHeader("My identity details")
-            SectionBox {
-                KeyValueRow("Staff code", user.staffId, showTopDivider = false, useMonospaceValue = true)
-                KeyValueRow("Barcode ID", user.barcodeCode, useMonospaceValue = true)
-                KeyValueRow("Email", user.email.ifBlank { "Not set" })
-                KeyValueRow("Phone", user.phone.ifBlank { "Not set" })
-            }
-
-            CrossSectionHeader("Registered devices")
-            SectionBox {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(role = Role.Button) { showDeviceSheet = true }
-                        .padding(vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = colors.primary)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(user.deviceLabel, style = PayStripTypography.BodyBold, color = colors.ink)
-                        Text("Device ID: ${snapshot.deviceId} • Active now", style = PayStripTypography.Caption, color = colors.muted)
-                    }
-                    HospitalTag("This phone", TagTone.READY)
                 }
             }
 
-            CrossSectionHeader("Security and preferences")
+            CrossSectionHeader(appStr(R.string.security_and_preferences))
             SectionBox {
                 Row(
                     modifier = Modifier
@@ -382,7 +467,7 @@ fun ProfileScreen(
                 ) {
                     Icon(Icons.Rounded.Password, contentDescription = null, tint = colors.primary)
                     Spacer(Modifier.width(12.dp))
-                    Text("Change password", style = PayStripTypography.BodyBold, color = colors.ink, modifier = Modifier.weight(1f))
+                    Text(appStr(R.string.change_password), style = PayStripTypography.BodyBold, color = colors.ink, modifier = Modifier.weight(1f))
                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
                 }
                 HorizontalDivider(color = colors.line)
@@ -396,8 +481,8 @@ fun ProfileScreen(
                     Icon(Icons.Rounded.Fingerprint, contentDescription = null, tint = colors.primary)
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("App lock", style = PayStripTypography.BodyBold, color = colors.ink)
-                        Text("Biometric or device PIN before salary actions", style = PayStripTypography.Caption, color = colors.muted)
+                        Text(appStr(R.string.app_lock_title), style = PayStripTypography.BodyBold, color = colors.ink)
+                        Text(appStr(R.string.app_lock_sub), style = PayStripTypography.Caption, color = colors.muted)
                     }
                     Switch(
                         checked = snapshot.preferences.appLockEnabled,
@@ -415,7 +500,7 @@ fun ProfileScreen(
                 ) {
                     Icon(Icons.Rounded.Notifications, contentDescription = null, tint = colors.primary)
                     Spacer(Modifier.width(12.dp))
-                    Text("Notices", style = PayStripTypography.BodyBold, color = colors.ink, modifier = Modifier.weight(1f))
+                    Text(appStr(R.string.notices), style = PayStripTypography.BodyBold, color = colors.ink, modifier = Modifier.weight(1f))
                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
                 }
                 HorizontalDivider(color = colors.line)
@@ -429,7 +514,7 @@ fun ProfileScreen(
                 ) {
                     Icon(Icons.Rounded.HelpOutline, contentDescription = null, tint = colors.primary)
                     Spacer(Modifier.width(12.dp))
-                    Text("Help with errors and offline use", style = PayStripTypography.BodyBold, color = colors.ink, modifier = Modifier.weight(1f))
+                    Text(appStr(R.string.errors_offline_title), style = PayStripTypography.BodyBold, color = colors.ink, modifier = Modifier.weight(1f))
                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
                 }
                 HorizontalDivider(color = colors.line)
@@ -437,30 +522,176 @@ fun ProfileScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 56.dp)
-                        .clickable(role = Role.Button, onClick = onOpenAboutDeveloper)
+                        .clickable(role = Role.Button, onClick = onOpenRecognition)
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, tint = colors.primary)
+                    Spacer(Modifier.width(12.dp))
+                    Text(appStr(R.string.appreciation_recognition), style = PayStripTypography.BodyBold, color = colors.ink, modifier = Modifier.weight(1f))
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
+                }
+                HorizontalDivider(color = colors.line)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clickable(role = Role.Button, onClick = onOpenAbout)
                         .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(Icons.Rounded.Info, contentDescription = null, tint = colors.primary)
                     Spacer(Modifier.width(12.dp))
-                    Text("About the developer", style = PayStripTypography.BodyBold, color = colors.ink, modifier = Modifier.weight(1f))
+                    Text(appStr(R.string.about_developer), style = PayStripTypography.BodyBold, color = colors.ink, modifier = Modifier.weight(1f))
                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
                 }
             }
 
             PayStripDropdownField(
-                label = "Language",
+                label = appStr(R.string.language),
                 selectedText = langs[currentLangIdx].second,
                 options = langs.map { it.second },
                 onSelect = { idx -> viewModel.setLanguage(langs[idx].first) }
             )
 
             TactileButton(
-                text = "Sign out",
+                text = appStr(R.string.sign_out),
                 style = TactileButtonStyle.DANGER,
                 leadingIcon = Icons.Rounded.Logout,
                 onClick = { showSignOutSheet = true }
             )
+        }
+    }
+
+    if (showPhotoActionSheet) {
+        ModalBottomSheet(onDismissRequest = { showPhotoActionSheet = false }, containerColor = colors.card) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(localizedText("Profile photo", "પ્રોફાઇલ ફોટો"), style = PayStripTypography.PageTitle, color = colors.ink)
+                Text(localizedText("Choose a clear portrait photo or revert to your hospital vector avatar.", "સ્પષ્ટ પોર્ટ્રેટ ફોટો પસંદ કરો અથવા હોસ્પિટલ વેક્ટર અવતાર પર પાછા ફરો."), style = PayStripTypography.Body, color = colors.muted)
+                TactileButton(appStr(R.string.choose_from_gallery), leadingIcon = Icons.Rounded.PhotoLibrary, onClick = {
+                    showPhotoActionSheet = false
+                    launchGalleryPicker()
+                })
+                if (!user.photoPath.isNullOrBlank()) {
+                    TactileButton(appStr(R.string.remove_photo_avatar), style = TactileButtonStyle.DANGER, leadingIcon = Icons.Rounded.DeleteOutline, onClick = {
+                        viewModel.updateOwnProfile(user.fullName, user.email, user.phone, clearPhoto = true) { res ->
+                            showPhotoActionSheet = false
+                            statusBanner = when (res) {
+                                is ActionResult.Success -> "Photo removed; hospital avatar restored." to TagTone.READY
+                                is ActionResult.Failure -> res.message to TagTone.BLOCKED
+                            }
+                        }
+                    })
+                }
+                TactileButton(appStr(R.string.cancel), style = TactileButtonStyle.SECONDARY, onClick = { showPhotoActionSheet = false })
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
+
+    if (pendingPhotoUri != null) {
+        val uri = pendingPhotoUri!!
+        val previewBitmap = remember(uri) {
+            runCatching {
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
+                if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return@runCatching null
+                var sample = 1
+                while (boundsOpts.outWidth / sample > 512 || boundsOpts.outHeight / sample > 512) {
+                    sample *= 2
+                }
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts)?.asImageBitmap() }
+            }.getOrNull()
+        }
+        ModalBottomSheet(onDismissRequest = { pendingPhotoUri = null }, containerColor = colors.card) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(localizedText("Preview profile photo", "પ્રોફાઇલ ફોટો પૂર્વાવલોકન"), style = PayStripTypography.PageTitle, color = colors.ink)
+                if (previewBitmap != null) {
+                    Surface(
+                        modifier = Modifier.size(144.dp),
+                        shape = CircleShape,
+                        border = BorderStroke(3.dp, colors.primary)
+                    ) {
+                        Image(
+                            bitmap = previewBitmap,
+                            contentDescription = "Selected photo preview",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize().clip(CircleShape)
+                        )
+                    }
+                    TactileButton(appStr(R.string.use_this_photo), leadingIcon = Icons.Rounded.Check, onClick = {
+                        viewModel.updateOwnProfile(user.fullName, user.email, user.phone, pickedImageUri = uri) { res ->
+                            pendingPhotoUri = null
+                            statusBanner = when (res) {
+                                is ActionResult.Success -> "Profile photo saved." to TagTone.READY
+                                is ActionResult.Failure -> res.message to TagTone.BLOCKED
+                            }
+                        }
+                    })
+                } else {
+                    StatusNoteBanner(localizedText("This image format could not be decoded. Choose another JPG or PNG photo.", "આ છબી ફોર્મેટ વાંચી શકાયું નથી. બીજો JPG અથવા PNG ફોટો પસંદ કરો."), TagTone.BLOCKED)
+                }
+                TactileButton(appStr(R.string.choose_another), style = TactileButtonStyle.SECONDARY, onClick = {
+                    pendingPhotoUri = null
+                    launchGalleryPicker()
+                })
+                TactileButton(appStr(R.string.cancel), style = TactileButtonStyle.SECONDARY, onClick = { pendingPhotoUri = null })
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
+
+    if (selectedDevice != null) {
+        val dev = selectedDevice!!
+        ModalBottomSheet(onDismissRequest = { selectedDevice = null }, containerColor = colors.card) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(dev.shortLabel, style = PayStripTypography.PageTitle, color = colors.ink)
+                SectionBox {
+                    Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(localizedText("Full device details", "ઉપકરણની સંપૂર્ણ વિગતો"), style = PayStripTypography.Caption, color = colors.muted)
+                        Text(dev.fullDescription, style = PayStripTypography.Body, color = colors.ink)
+                    }
+                    KeyValueRow(appStr(R.string.device_id), dev.deviceId, useMonospaceValue = true)
+                    KeyValueRow(appStr(R.string.last_active), dev.lastActiveLabel)
+                }
+                TactileButton(appStr(R.string.copy_device_id), style = TactileButtonStyle.SECONDARY, leadingIcon = Icons.Rounded.ContentCopy, onClick = {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("Device ID", dev.deviceId))
+                    selectedDevice = null
+                    statusBanner = "Copied ${dev.deviceId} to clipboard." to TagTone.READY
+                })
+                TactileButton(
+                    text = if (dev.isCurrentDevice) localizedText("Sign out this phone", "આ ફોનથી સાઇન આઉટ કરો") else localizedText("Remove & sign out this device", "આ ઉપકરણ દૂર કરી સાઇન આઉટ કરો"),
+                    style = TactileButtonStyle.DANGER,
+                    onClick = {
+                        val wasCurrent = dev.isCurrentDevice
+                        viewModel.signOutDevice(dev.deviceId) { res ->
+                            selectedDevice = null
+                            if (wasCurrent) {
+                                onSignedOut()
+                            } else {
+                                statusBanner = when (res) {
+                                    is ActionResult.Success -> res.message to TagTone.READY
+                                    is ActionResult.Failure -> res.message to TagTone.BLOCKED
+                                }
+                            }
+                        }
+                    }
+                )
+                TactileButton(appStr(R.string.close), style = TactileButtonStyle.SECONDARY, onClick = { selectedDevice = null })
+                Spacer(Modifier.height(8.dp))
+            }
         }
     }
 
@@ -473,12 +704,12 @@ fun ProfileScreen(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Edit my identity", style = PayStripTypography.PageTitle, color = colors.ink)
-                PayStripTextField("Full name", editName, { editName = it; editError = null }, leadingIcon = Icons.Rounded.Person)
-                PayStripTextField("Email", editEmail, { editEmail = it; editError = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), leadingIcon = Icons.Rounded.Email)
-                PayStripTextField("Phone", editPhone, { editPhone = it; editError = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), leadingIcon = Icons.Rounded.Phone)
+                Text(localizedText("Edit my identity", "મારી ઓળખ સંપાદિત કરો"), style = PayStripTypography.PageTitle, color = colors.ink)
+                PayStripTextField(appStr(R.string.full_name), editName, { editName = it; editError = null }, leadingIcon = Icons.Rounded.Person)
+                PayStripTextField(appStr(R.string.email), editEmail, { editEmail = it; editError = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), leadingIcon = Icons.Rounded.Email)
+                PayStripTextField(appStr(R.string.phone), editPhone, { editPhone = it; editError = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), leadingIcon = Icons.Rounded.Phone)
                 if (editError != null) StatusNoteBanner(editError!!, TagTone.BLOCKED)
-                TactileButton("Save identity", leadingIcon = Icons.Rounded.Save, onClick = {
+                TactileButton(appStr(R.string.save_identity), leadingIcon = Icons.Rounded.Save, onClick = {
                     viewModel.updateOwnProfile(editName, editEmail, editPhone) { res ->
                         when (res) {
                             is ActionResult.Success -> {
@@ -490,44 +721,14 @@ fun ProfileScreen(
                     }
                 })
                 if (!user.photoPath.isNullOrBlank()) {
-                    TactileButton("Reset to hospital avatar", style = TactileButtonStyle.SECONDARY, onClick = {
+                    TactileButton(appStr(R.string.reset_hospital_avatar), style = TactileButtonStyle.SECONDARY, onClick = {
                         viewModel.updateOwnProfile(editName, editEmail, editPhone, clearPhoto = true) { res ->
                             showEditIdentitySheet = false
                             if (res is ActionResult.Success) statusBanner = "Photo reset to hospital avatar." to TagTone.READY
                         }
                     })
                 }
-                TactileButton("Cancel", style = TactileButtonStyle.SECONDARY, onClick = { showEditIdentitySheet = false })
-                Spacer(Modifier.height(8.dp))
-            }
-        }
-    }
-
-    if (showDeviceSheet) {
-        ModalBottomSheet(onDismissRequest = { showDeviceSheet = false }, containerColor = colors.card) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-                    .navigationBarsPadding(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(user.deviceLabel, style = PayStripTypography.PageTitle, color = colors.ink)
-                SectionBox {
-                    KeyValueRow("Device ID", snapshot.deviceId, showTopDivider = false, useMonospaceValue = true)
-                    KeyValueRow("Account", "${user.fullName} (${user.staffId})")
-                    KeyValueRow("Session status", "Active now")
-                }
-                TactileButton(
-                    text = "Sign out this device",
-                    style = TactileButtonStyle.DANGER,
-                    onClick = {
-                        showDeviceSheet = false
-                        viewModel.signOut()
-                        onSignedOut()
-                    }
-                )
-                TactileButton("Close", style = TactileButtonStyle.SECONDARY, onClick = { showDeviceSheet = false })
+                TactileButton(appStr(R.string.cancel), style = TactileButtonStyle.SECONDARY, onClick = { showEditIdentitySheet = false })
                 Spacer(Modifier.height(8.dp))
             }
         }
@@ -544,11 +745,11 @@ fun ProfileScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("${user.fullName} — Staff Pass", style = PayStripTypography.PageTitle, color = colors.ink)
+                Text("${user.fullName} — ${localizedText("Staff Pass", "સ્ટાફ પાસ")}", style = PayStripTypography.PageTitle, color = colors.ink)
                 StaffQrCanvas(payload = qrPayload, size = 200.dp)
                 Text(user.barcodeCode, style = PayStripTypography.Code, color = colors.ink)
-                Text("Scan for City Care Hospital payroll identity verification.", style = PayStripTypography.Caption, color = colors.muted)
-                TactileButton("Close", style = TactileButtonStyle.SECONDARY, onClick = { showQrSheet = false })
+                Text(localizedText("Scan for City Care Hospital payroll identity verification.", "સિટી કેર હોસ્પિટલ પેરોલ ઓળખ ચકાસણી માટે સ્કેન કરો."), style = PayStripTypography.Caption, color = colors.muted)
+                TactileButton(appStr(R.string.close), style = TactileButtonStyle.SECONDARY, onClick = { showQrSheet = false })
                 Spacer(Modifier.height(8.dp))
             }
         }
@@ -563,12 +764,12 @@ fun ProfileScreen(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Change password", style = PayStripTypography.PageTitle, color = colors.ink)
-                PayStripTextField("Current password", oldPw, { oldPw = it; pwError = null }, visualTransformation = PasswordVisualTransformation(), leadingIcon = Icons.Rounded.Lock)
-                PayStripTextField("New password (8+ chars, letter + digit)", newPw, { newPw = it; pwError = null }, visualTransformation = PasswordVisualTransformation(), leadingIcon = Icons.Rounded.LockReset)
-                PayStripTextField("Repeat new password", confirmPw, { confirmPw = it; pwError = null }, visualTransformation = PasswordVisualTransformation(), leadingIcon = Icons.Rounded.LockReset)
+                Text(appStr(R.string.change_password), style = PayStripTypography.PageTitle, color = colors.ink)
+                PayStripTextField(appStr(R.string.current_password), oldPw, { oldPw = it; pwError = null }, visualTransformation = PasswordVisualTransformation(), leadingIcon = Icons.Rounded.Lock)
+                PayStripTextField(appStr(R.string.new_password_hint), newPw, { newPw = it; pwError = null }, visualTransformation = PasswordVisualTransformation(), leadingIcon = Icons.Rounded.LockReset)
+                PayStripTextField(appStr(R.string.repeat_new_password), confirmPw, { confirmPw = it; pwError = null }, visualTransformation = PasswordVisualTransformation(), leadingIcon = Icons.Rounded.LockReset)
                 if (pwError != null) StatusNoteBanner(pwError!!, TagTone.BLOCKED)
-                TactileButton("Update password", onClick = {
+                TactileButton(appStr(R.string.update_password), onClick = {
                     viewModel.changePassword(oldPw, newPw, confirmPw) { res ->
                         when (res) {
                             is ActionResult.Success -> {
@@ -580,7 +781,7 @@ fun ProfileScreen(
                         }
                     }
                 })
-                TactileButton("Cancel", style = TactileButtonStyle.SECONDARY, onClick = { showPasswordSheet = false })
+                TactileButton(appStr(R.string.cancel), style = TactileButtonStyle.SECONDARY, onClick = { showPasswordSheet = false })
                 Spacer(Modifier.height(8.dp))
             }
         }
@@ -595,10 +796,10 @@ fun ProfileScreen(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Sign out?", style = PayStripTypography.PageTitle, color = colors.ink)
-                Text("Unsynced drafts stay in your encrypted local database.", style = PayStripTypography.Body, color = colors.muted)
+                Text(appStr(R.string.sign_out_question), style = PayStripTypography.PageTitle, color = colors.ink)
+                Text(appStr(R.string.sign_out_desc), style = PayStripTypography.Body, color = colors.muted)
                 TactileButton(
-                    text = "Sign out",
+                    text = appStr(R.string.sign_out),
                     style = TactileButtonStyle.DANGER,
                     onClick = {
                         showSignOutSheet = false
@@ -606,7 +807,7 @@ fun ProfileScreen(
                         onSignedOut()
                     }
                 )
-                TactileButton("Stay signed in", style = TactileButtonStyle.SECONDARY, onClick = { showSignOutSheet = false })
+                TactileButton(appStr(R.string.stay_signed_in), style = TactileButtonStyle.SECONDARY, onClick = { showSignOutSheet = false })
                 Spacer(Modifier.height(8.dp))
             }
         }
@@ -628,7 +829,7 @@ fun AppSettingsScreen(
     onOpenAuditLog: () -> Unit,
     onOpenUsers: () -> Unit,
     onOpenStates: () -> Unit,
-    onOpenAboutDeveloper: () -> Unit = {},
+    onOpenAbout: () -> Unit = {},
     onSignedOut: () -> Unit
 ) {
     val colors = LocalPayStripColors.current
@@ -648,8 +849,8 @@ fun AppSettingsScreen(
         containerColor = colors.background,
         topBar = {
             HospitalTopBar(
-                title = stringResource(R.string.settings),
-                unreadNoticeCount = snapshot.notices.count { !it.isRead },
+                title = appStr(R.string.settings),
+                unreadNoticeCount = snapshot.noticesForCurrentUser().count { !it.isRead },
                 showBack = true,
                 onBack = onBack,
                 onNoticesClick = onOpenNotices
@@ -677,30 +878,30 @@ fun AppSettingsScreen(
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(user.fullName, style = PayStripTypography.BodyBold, color = colors.ink)
-                        Text("Edit profile, photo & staff barcode", style = PayStripTypography.Caption, color = colors.muted)
+                        Text(appStr(R.string.edit_profile_subtitle), style = PayStripTypography.Caption, color = colors.muted)
                     }
                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
                 }
             }
 
-            CrossSectionHeader("Notifications")
+            CrossSectionHeader(appStr(R.string.section_notifications))
             SectionBox {
-                SettingCheckRow("Payroll blockers", "When someone cannot be paid", prefs.notifyBlockers) {
+                SettingCheckRow(appStr(R.string.notif_blockers_title), appStr(R.string.notif_blockers_sub), prefs.notifyBlockers) {
                     viewModel.updateNotificationPref(blockers = it)
                 }
                 HorizontalDivider(color = colors.line)
-                SettingCheckRow("Approval requests", "When a run needs a decision", prefs.notifyApprovals) {
+                SettingCheckRow(appStr(R.string.notif_approvals_title), appStr(R.string.notif_approvals_sub), prefs.notifyApprovals) {
                     viewModel.updateNotificationPref(approvals = it)
                 }
                 HorizontalDivider(color = colors.line)
-                SettingCheckRow("Payslip ready", "When a payslip is published", prefs.notifyPayslips) {
+                SettingCheckRow(appStr(R.string.notif_payslips_title), appStr(R.string.notif_payslips_sub), prefs.notifyPayslips) {
                     viewModel.updateNotificationPref(payslips = it)
                 }
             }
 
-            CrossSectionHeader("Security")
+            CrossSectionHeader(appStr(R.string.section_security))
             SectionBox {
-                SettingCheckRow("App lock", "Biometric / device PIN before salary details", prefs.appLockEnabled) {
+                SettingCheckRow(appStr(R.string.app_lock_title), appStr(R.string.app_lock_sub), prefs.appLockEnabled) {
                     viewModel.toggleAppLock(it)
                 }
                 HorizontalDivider(color = colors.line)
@@ -713,30 +914,34 @@ fun AppSettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Change password", style = PayStripTypography.BodyBold, color = colors.ink)
+                    Text(appStr(R.string.change_password), style = PayStripTypography.BodyBold, color = colors.ink)
                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
                 }
             }
 
-            CrossSectionHeader("App")
+            CrossSectionHeader(appStr(R.string.section_app))
             PayStripDropdownField(
-                label = "Language",
+                label = appStr(R.string.language),
                 selectedText = langs[currentLangIdx].second,
                 options = langs.map { it.second },
                 onSelect = { viewModel.setLanguage(langs[it].first) }
             )
             SectionBox {
-                SettingCheckRow("Dark theme", "High-contrast dark hospital palette", prefs.darkThemeEnabled) {
+                SettingCheckRow(appStr(R.string.dark_theme_title), appStr(R.string.dark_theme_sub), prefs.darkThemeEnabled) {
                     viewModel.toggleDarkTheme(it)
                 }
                 HorizontalDivider(color = colors.line)
-                SettingCheckRow("Offline mode (test)", "Queue drafts in Realm DB & block approval", prefs.offlineModeSimulated) {
+                SettingCheckRow(appStr(R.string.reduced_motion_title), appStr(R.string.reduced_motion_sub), prefs.reducedMotionOverride) {
+                    viewModel.toggleReducedMotion(it)
+                }
+                HorizontalDivider(color = colors.line)
+                SettingCheckRow(appStr(R.string.offline_mode_title), appStr(R.string.offline_mode_sub), prefs.offlineModeSimulated) {
                     viewModel.toggleOfflineMode(it)
                 }
             }
 
             if (user.role == UserRole.OPERATOR || user.role == UserRole.ADMIN) {
-                CrossSectionHeader("Payroll administration")
+                CrossSectionHeader(appStr(R.string.section_payroll_admin))
                 SectionBox {
                     Row(
                         modifier = Modifier
@@ -747,8 +952,8 @@ fun AppSettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Payroll settings", style = PayStripTypography.BodyBold, color = colors.ink)
-                            Text("Periods, rules, approval", style = PayStripTypography.Caption, color = colors.muted)
+                            Text(appStr(R.string.payroll_settings), style = PayStripTypography.BodyBold, color = colors.ink)
+                            Text(appStr(R.string.payroll_settings_sub), style = PayStripTypography.Caption, color = colors.muted)
                         }
                         Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
                     }
@@ -762,8 +967,8 @@ fun AppSettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Audit log", style = PayStripTypography.BodyBold, color = colors.ink)
-                            Text("Who changed what", style = PayStripTypography.Caption, color = colors.muted)
+                            Text(appStr(R.string.audit_log), style = PayStripTypography.BodyBold, color = colors.ink)
+                            Text(appStr(R.string.audit_log_sub), style = PayStripTypography.Caption, color = colors.muted)
                         }
                         Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
                     }
@@ -778,14 +983,14 @@ fun AppSettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Users and roles", style = PayStripTypography.BodyBold, color = colors.ink)
+                            Text(appStr(R.string.users_and_roles), style = PayStripTypography.BodyBold, color = colors.ink)
                             Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
                         }
                     }
                 }
             }
 
-            CrossSectionHeader("Help & database")
+            CrossSectionHeader(appStr(R.string.section_help_db))
             SectionBox {
                 Row(
                     modifier = Modifier
@@ -796,7 +1001,7 @@ fun AppSettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Errors and offline use", style = PayStripTypography.BodyBold, color = colors.ink)
+                    Text(appStr(R.string.errors_offline_title), style = PayStripTypography.BodyBold, color = colors.ink)
                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
                 }
                 HorizontalDivider(color = colors.line)
@@ -804,25 +1009,15 @@ fun AppSettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 56.dp)
-                        .clickable(role = Role.Button) { activeSheet = "about" }
+                        .clickable(role = Role.Button, onClick = onOpenAbout)
                         .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("About The Pay Strip", style = PayStripTypography.BodyBold, color = colors.ink)
-                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
-                }
-                HorizontalDivider(color = colors.line)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .clickable(role = Role.Button, onClick = onOpenAboutDeveloper)
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("About the developer", style = PayStripTypography.BodyBold, color = colors.ink)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(appStr(R.string.about_dev_project), style = PayStripTypography.BodyBold, color = colors.ink)
+                        Text("Viraj Garach • Atmiya University", style = PayStripTypography.Caption, color = colors.muted)
+                    }
                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
                 }
             }
@@ -832,7 +1027,7 @@ fun AppSettingsScreen(
             }
 
             TactileButton(
-                text = "Sign out",
+                text = appStr(R.string.sign_out),
                 style = TactileButtonStyle.DANGER,
                 leadingIcon = Icons.Rounded.Logout,
                 onClick = { activeSheet = "signout" }
@@ -851,12 +1046,12 @@ fun AppSettingsScreen(
             ) {
                 when (activeSheet) {
                     "pw" -> {
-                        Text("Change password", style = PayStripTypography.PageTitle, color = colors.ink)
-                        PayStripTextField("Current password", oldPw, { oldPw = it; pwError = null }, visualTransformation = PasswordVisualTransformation())
-                        PayStripTextField("New password", newPw, { newPw = it; pwError = null }, visualTransformation = PasswordVisualTransformation())
-                        PayStripTextField("Repeat new password", confirmPw, { confirmPw = it; pwError = null }, visualTransformation = PasswordVisualTransformation())
+                        Text(appStr(R.string.change_password), style = PayStripTypography.PageTitle, color = colors.ink)
+                        PayStripTextField(appStr(R.string.current_password), oldPw, { oldPw = it; pwError = null }, visualTransformation = PasswordVisualTransformation())
+                        PayStripTextField(appStr(R.string.new_password), newPw, { newPw = it; pwError = null }, visualTransformation = PasswordVisualTransformation())
+                        PayStripTextField(appStr(R.string.repeat_new_password), confirmPw, { confirmPw = it; pwError = null }, visualTransformation = PasswordVisualTransformation())
                         if (pwError != null) StatusNoteBanner(pwError!!, TagTone.BLOCKED)
-                        TactileButton("Change password", onClick = {
+                        TactileButton(appStr(R.string.change_password), onClick = {
                             viewModel.changePassword(oldPw, newPw, confirmPw) { res ->
                                 when (res) {
                                     is ActionResult.Success -> {
@@ -868,26 +1063,26 @@ fun AppSettingsScreen(
                                 }
                             }
                         })
-                        TactileButton("Cancel", style = TactileButtonStyle.SECONDARY, onClick = { activeSheet = null })
+                        TactileButton(appStr(R.string.cancel), style = TactileButtonStyle.SECONDARY, onClick = { activeSheet = null })
                     }
                     "about" -> {
-                        Text("About The Pay Strip", style = PayStripTypography.PageTitle, color = colors.ink)
+                        Text(appStr(R.string.about_dev_project), style = PayStripTypography.PageTitle, color = colors.ink)
                         Text(
                             "The Pay Strip v2.0 — Hospital Employee Payroll Management System. Uses AES-encrypted MongoDB Realm offline storage, Android Keystore, PBKDF2 authentication, BiometricPrompt, and ZXing barcodes.",
                             style = PayStripTypography.Body,
                             color = colors.muted
                         )
-                        TactileButton("Close", style = TactileButtonStyle.SECONDARY, onClick = { activeSheet = null })
+                        TactileButton(appStr(R.string.close), style = TactileButtonStyle.SECONDARY, onClick = { activeSheet = null })
                     }
                     "signout" -> {
-                        Text("Sign out?", style = PayStripTypography.PageTitle, color = colors.ink)
-                        Text("Unsynced drafts stay in your encrypted local Realm DB.", style = PayStripTypography.Body, color = colors.muted)
-                        TactileButton("Sign out", style = TactileButtonStyle.DANGER, onClick = {
+                        Text(appStr(R.string.sign_out_question), style = PayStripTypography.PageTitle, color = colors.ink)
+                        Text(appStr(R.string.sign_out_desc), style = PayStripTypography.Body, color = colors.muted)
+                        TactileButton(appStr(R.string.sign_out), style = TactileButtonStyle.DANGER, onClick = {
                             activeSheet = null
                             viewModel.signOut()
                             onSignedOut()
                         })
-                        TactileButton("Stay signed in", style = TactileButtonStyle.SECONDARY, onClick = { activeSheet = null })
+                        TactileButton(appStr(R.string.stay_signed_in), style = TactileButtonStyle.SECONDARY, onClick = { activeSheet = null })
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -922,7 +1117,6 @@ private fun SettingCheckRow(
 /**
  * Screen 20: Notices
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NoticesScreen(
     snapshot: PayrollAppSnapshot,
@@ -932,25 +1126,17 @@ fun NoticesScreen(
     onNavigateTarget: (String) -> Unit
 ) {
     val colors = LocalPayStripColors.current
-    val role = snapshot.currentUser?.role
-    val actionNeeded = snapshot.notices.filter { it.isActionNeeded }
-    val infoNotices = snapshot.notices.filter { !it.isActionNeeded }
-    var selectedNotice by remember { mutableStateOf<AppNoticeRecord?>(null) }
-    var banner by remember { mutableStateOf<Pair<String, TagTone>?>(null) }
-
-    fun canOpenTarget(target: String): Boolean = when (target) {
-        "exceptions", "preview" -> role == UserRole.OPERATOR || role == UserRole.APPROVER
-        "users" -> role == UserRole.ADMIN
-        "my_payslips", "calendar" -> role != null
-        else -> false
-    }
+    val staffId = snapshot.currentUser?.staffId
+    val visibleNotices = remember(snapshot) { snapshot.noticesForCurrentUser() }
+    val actionNeeded = visibleNotices.filter { it.isActionNeeded || it.priority != NoticePriority.NORMAL }
+    val infoNotices = visibleNotices.filterNot { it.isActionNeeded || it.priority != NoticePriority.NORMAL }
 
     Scaffold(
         containerColor = colors.background,
         topBar = {
             HospitalTopBar(
-                title = stringResource(R.string.notices),
-                unreadNoticeCount = snapshot.notices.count { !it.isRead },
+                title = appStr(R.string.notices),
+                unreadNoticeCount = visibleNotices.count { !it.isRead },
                 showBack = true,
                 onBack = onBack,
                 onSettingsClick = onOpenSettings
@@ -965,30 +1151,62 @@ fun NoticesScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            if (banner != null) StatusNoteBanner(banner!!.first, banner!!.second)
+            if (visibleNotices.isEmpty()) {
+                StatusNoteBanner(appStr(R.string.no_active_notices), TagTone.READY)
+            }
 
             if (actionNeeded.isNotEmpty()) {
-                CrossSectionHeader("Action needed")
+                CrossSectionHeader(appStr(R.string.section_action_notices))
                 SectionBox {
                     actionNeeded.forEachIndexed { idx, notice ->
                         if (idx > 0) HorizontalDivider(color = colors.line)
-                        Row(
+                        val isAcked = staffId != null && staffId in notice.acknowledgedByStaffIds
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 56.dp)
-                                .clickable(role = Role.Button) { selectedNotice = notice }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .clickable(role = Role.Button) {
+                                    viewModel.markNoticeRead(notice.id)
+                                    if (notice.targetRoute.isNotBlank() && notice.targetRoute != "notices") {
+                                        onNavigateTarget(notice.targetRoute)
+                                    }
+                                }
+                                .padding(vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(notice.title, style = PayStripTypography.BodyBold, color = colors.ink)
-                                Text(notice.subtitle, style = PayStripTypography.Caption, color = colors.muted)
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (!notice.isRead) "● ${notice.title}" else notice.title,
+                                        style = PayStripTypography.BodyBold,
+                                        color = colors.ink
+                                    )
+                                    Text(
+                                        text = "${notice.audienceTarget} • ${notice.publishDateIso}${notice.expiresDateIso?.let { " (Exp $it)" } ?: ""}",
+                                        style = PayStripTypography.Caption,
+                                        color = if (notice.isRead) colors.muted else colors.primary
+                                    )
+                                }
+                                val tone = when {
+                                    notice.isRead -> TagTone.READY
+                                    notice.statusTag == "Blocked" || notice.priority == NoticePriority.URGENT -> TagTone.BLOCKED
+                                    else -> TagTone.PENDING
+                                }
+                                HospitalTag(if (notice.isRead) appStr(R.string.tag_read) else (notice.statusTag ?: notice.priority.displayName), tone)
                             }
-                            when {
-                                notice.acknowledged -> HospitalTag("Confirmed", TagTone.READY)
-                                notice.statusTag == "Blocked" || notice.priority == NoticePriority.URGENT -> HospitalTag(notice.statusTag ?: "Urgent", TagTone.BLOCKED)
-                                notice.statusTag == "Pending" || notice.priority == NoticePriority.IMPORTANT -> HospitalTag(notice.statusTag ?: "Important", TagTone.PENDING)
-                                else -> Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
+                            Text(notice.body.ifBlank { notice.subtitle }, style = PayStripTypography.Body, color = colors.muted)
+                            if (notice.requiresAck) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                    if (isAcked) {
+                                        HospitalTag(appStr(R.string.tag_acknowledged), TagTone.READY)
+                                    } else {
+                                        TextButton(onClick = {
+                                            viewModel.markNoticeRead(notice.id)
+                                            viewModel.acknowledgeNotice(notice.id) {}
+                                        }) {
+                                            Text(appStr(R.string.acknowledge), fontWeight = FontWeight.Bold, color = colors.primary)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -996,7 +1214,7 @@ fun NoticesScreen(
             }
 
             if (infoNotices.isNotEmpty()) {
-                CrossSectionHeader("Information")
+                CrossSectionHeader(appStr(R.string.section_information))
                 SectionBox {
                     infoNotices.forEachIndexed { idx, notice ->
                         if (idx > 0) HorizontalDivider(color = colors.line)
@@ -1004,7 +1222,12 @@ fun NoticesScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 56.dp)
-                                .clickable(role = Role.Button) { selectedNotice = notice }
+                                .clickable(role = Role.Button) {
+                                    viewModel.markNoticeRead(notice.id)
+                                    if (notice.targetRoute.isNotBlank() && notice.targetRoute != "notices") {
+                                        onNavigateTarget(notice.targetRoute)
+                                    }
+                                }
                                 .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -1012,60 +1235,36 @@ fun NoticesScreen(
                                 Text(notice.title, style = PayStripTypography.BodyBold, color = colors.ink)
                                 Text(notice.subtitle, style = PayStripTypography.Caption, color = colors.muted)
                             }
-                            if (notice.acknowledged) {
-                                HospitalTag("Confirmed", TagTone.READY)
-                            } else if (!notice.isRead) {
-                                Text("New", style = PayStripTypography.BodyBold, color = colors.primary)
-                            }
+                            Text(
+                                text = if (notice.isRead) appStr(R.string.tag_read) else appStr(R.string.tag_new),
+                                style = PayStripTypography.BodyBold,
+                                color = if (notice.isRead) colors.muted else colors.primary
+                            )
                         }
                     }
                 }
             }
 
-            TactileButton(
-                text = "Mark all as read",
-                style = TactileButtonStyle.SECONDARY,
-                leadingIcon = Icons.Rounded.DoneAll,
-                onClick = { viewModel.markAllNoticesRead() }
-            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TactileButton(
+                    text = appStr(R.string.mark_all_read),
+                    style = TactileButtonStyle.SECONDARY,
+                    leadingIcon = Icons.Rounded.DoneAll,
+                    enabled = visibleNotices.any { !it.isRead },
+                    modifier = Modifier.weight(1f),
+                    onClick = { viewModel.markAllNoticesRead() }
+                )
+                TactileButton(
+                    text = appStr(R.string.clear_read),
+                    style = TactileButtonStyle.SECONDARY,
+                    leadingIcon = Icons.Rounded.ClearAll,
+                    enabled = visibleNotices.any { it.isRead },
+                    modifier = Modifier.weight(1f),
+                    onClick = { viewModel.clearReadNotices() }
+                )
+            }
 
             HospitalSceneBanner()
-        }
-    }
-
-    val sel = selectedNotice
-    if (sel != null) {
-        ModalBottomSheet(onDismissRequest = { selectedNotice = null }, containerColor = colors.card) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(sel.title, style = PayStripTypography.PageTitle, color = colors.ink, modifier = Modifier.weight(1f))
-                    HospitalTag(sel.priority.displayName, if (sel.priority == NoticePriority.URGENT) TagTone.BLOCKED else TagTone.PENDING)
-                }
-                Text(sel.subtitle, style = PayStripTypography.Body, color = colors.ink)
-                if (!sel.acknowledged) {
-                    TactileButton("Confirm I read this", leadingIcon = Icons.Rounded.Check, onClick = {
-                        viewModel.acknowledgeNotice(sel.id) { res ->
-                            selectedNotice = null
-                            banner = when (res) {
-                                is ActionResult.Success -> res.message to TagTone.READY
-                                is ActionResult.Failure -> res.message to TagTone.BLOCKED
-                            }
-                        }
-                    })
-                }
-                if (canOpenTarget(sel.targetRoute)) {
-                    TactileButton("Open related screen", style = TactileButtonStyle.SECONDARY, onClick = {
-                        val target = sel.targetRoute
-                        selectedNotice = null
-                        onNavigateTarget(target)
-                    })
-                }
-                TactileButton("Close", style = TactileButtonStyle.SECONDARY, onClick = { selectedNotice = null })
-                Spacer(Modifier.height(8.dp))
-            }
         }
     }
 }
@@ -1083,23 +1282,43 @@ fun OfflineAndErrorsScreen(
     onOpenSettings: () -> Unit
 ) {
     val colors = LocalPayStripColors.current
-    val statesCatalog = remember {
-        listOf(
-            Triple("Offline", "Drafts stay in encrypted Realm DB. Approval needs a connection.", "Try again"),
-            Triple("Syncing", "Draft changes are uploading.", "Wait"),
-            Triple("Sync complete", "All changes are saved.", "Continue"),
-            Triple("Sync failed", "Changes are still on this phone.", "Retry sync"),
-            Triple("Validation failed", "Some fields need correcting.", "Show fields"),
-            Triple("Empty list", "There are no records yet.", "Add a record"),
-            Triple("No payroll run", "No run exists for this period.", "Create a run"),
-            Triple("No search results", "Nothing matches.", "Clear filters"),
-            Triple("Import rejected", "The file type or columns are wrong.", "Choose another file"),
-            Triple("Partial import", "Accepted rows added, rejected rows excluded.", "See the error report"),
-            Triple("Permission denied", "Your role cannot open this.", "Ask an administrator"),
-            Triple("Session expired", "Sign in again. Nothing was approved.", "Sign in"),
-            Triple("Calculation failed", "No totals were changed.", "Calculate again"),
-            Triple("Something went wrong", "Your entry was kept.", "Try again")
-        )
+    val isGu = com.hospitalpayroll.paystrip.ui.theme.LocalLanguageCode.current == "gu"
+    val statesCatalog = remember(isGu) {
+        if (isGu) {
+            listOf(
+                Triple("ઓફલાઇન", "ડ્રાફ્ટ એન્ક્રિપ્ટેડ Realm DB માં રહેશે. મંજૂરી માટે ઇન્ટરનેટ જરૂરી છે.", "ફરી પ્રયાસ કરો"),
+                Triple("સિંક થઈ રહ્યું છે", "ડ્રાફ્ટ ફેરફારો અપલોડ થઈ રહ્યા છે.", "રાહ જુઓ"),
+                Triple("સિંક પૂર્ણ", "બધા ફેરફારો સાચવવામાં આવ્યા છે.", "આગળ વધો"),
+                Triple("સિંક નિષ્ફળ", "ફેરફારો હજી આ ફોનમાં સુરક્ષિત છે.", "ફરી સિંક કરો"),
+                Triple("ચકાસણી નિષ્ફળ", "કેટલાક ફીલ્ડ સુધારવાની જરૂર છે.", "ફીલ્ડ બતાવો"),
+                Triple("ખાલી સૂચિ", "હજુ સુધી કોઈ રેકોર્ડ નથી.", "રેકોર્ડ ઉમેરો"),
+                Triple("કોઈ પેરોલ રન નથી", "આ સમયગાળા માટે કોઈ રન નથી.", "રન બનાવો"),
+                Triple("કોઈ શોધ પરિણામ નથી", "કંઈ મેળ ખાતું નથી.", "ફિલ્ટર સાફ કરો"),
+                Triple("આયાત નકારાઈ", "ફાઇલ પ્રકાર અથવા કૉલમ ખોટા છે.", "બીજી ફાઇલ પસંદ કરો"),
+                Triple("આંશિક આયાત", "માન્ય હરોળ ઉમેરાઈ, અમાન્ય હરોળ બાદ રખાઈ.", "ભૂલ રિપોર્ટ જુઓ"),
+                Triple("પરવાનગી નકારાઈ", "તમારી ભૂમિકા આ ખોલી શકતી નથી.", "એડમિનિસ્ટ્રેટરને પૂછો"),
+                Triple("સત્ર સમાપ્ત", "ફરી સાઇન ઇન કરો. કંઈ મંજૂર થયું નથી.", "સાઇન ઇન કરો"),
+                Triple("ગણતરી નિષ્ફળ", "કોઈ કુલ રકમ બદલાઈ નથી.", "ફરી ગણતરી કરો"),
+                Triple("કંઈક ખોટું થયું", "તમારી નોંધ સાચવેલી છે.", "ફરી પ્રયાસ કરો")
+            )
+        } else {
+            listOf(
+                Triple("Offline", "Drafts stay in encrypted Realm DB. Approval needs a connection.", "Try again"),
+                Triple("Syncing", "Draft changes are uploading.", "Wait"),
+                Triple("Sync complete", "All changes are saved.", "Continue"),
+                Triple("Sync failed", "Changes are still on this phone.", "Retry sync"),
+                Triple("Validation failed", "Some fields need correcting.", "Show fields"),
+                Triple("Empty list", "There are no records yet.", "Add a record"),
+                Triple("No payroll run", "No run exists for this period.", "Create a run"),
+                Triple("No search results", "Nothing matches.", "Clear filters"),
+                Triple("Import rejected", "The file type or columns are wrong.", "Choose another file"),
+                Triple("Partial import", "Accepted rows added, rejected rows excluded.", "See the error report"),
+                Triple("Permission denied", "Your role cannot open this.", "Ask an administrator"),
+                Triple("Session expired", "Sign in again. Nothing was approved.", "Sign in"),
+                Triple("Calculation failed", "No totals were changed.", "Calculate again"),
+                Triple("Something went wrong", "Your entry was kept.", "Try again")
+            )
+        }
     }
     var selectedItem by remember { mutableStateOf<Triple<String, String, String>?>(null) }
 
@@ -1107,8 +1326,8 @@ fun OfflineAndErrorsScreen(
         containerColor = colors.background,
         topBar = {
             HospitalTopBar(
-                title = stringResource(R.string.errors_and_states),
-                unreadNoticeCount = snapshot.notices.count { !it.isRead },
+                title = appStr(R.string.errors_and_states),
+                unreadNoticeCount = snapshot.noticesForCurrentUser().count { !it.isRead },
                 showBack = true,
                 onBack = onBack,
                 onNoticesClick = onOpenNotices,
@@ -1126,15 +1345,15 @@ fun OfflineAndErrorsScreen(
         ) {
             SectionBox {
                 SettingCheckRow(
-                    title = "Simulate offline mode",
-                    subtitle = "Test queued local drafts and online-only approvals",
+                    title = appStr(R.string.simulate_offline_title),
+                    subtitle = appStr(R.string.simulate_offline_sub),
                     checked = snapshot.preferences.offlineModeSimulated,
                     onCheckedChange = { viewModel.toggleOfflineMode(it) }
                 )
             }
 
             Text(
-                text = "Each message says what happened and what to do next.",
+                text = appStr(R.string.states_intro),
                 style = PayStripTypography.Body,
                 color = colors.ink
             )
@@ -1170,8 +1389,8 @@ fun OfflineAndErrorsScreen(
             ) {
                 Text(selectedItem!!.first, style = PayStripTypography.PageTitle, color = colors.ink)
                 Text(selectedItem!!.second, style = PayStripTypography.Body, color = colors.ink)
-                Text("Next: ${selectedItem!!.third}.", style = PayStripTypography.BodyBold, color = colors.primary)
-                TactileButton("Close", style = TactileButtonStyle.PRIMARY, onClick = { selectedItem = null })
+                Text(appStr(R.string.next_action_fmt, selectedItem!!.third), style = PayStripTypography.BodyBold, color = colors.primary)
+                TactileButton(appStr(R.string.close), style = TactileButtonStyle.PRIMARY, onClick = { selectedItem = null })
                 Spacer(Modifier.height(8.dp))
             }
         }

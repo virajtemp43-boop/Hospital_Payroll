@@ -53,14 +53,74 @@ import androidx.compose.ui.unit.sp
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.oned.Code128Writer
 import com.google.zxing.qrcode.QRCodeWriter
+import com.hospitalpayroll.paystrip.R
 import com.hospitalpayroll.paystrip.data.security.BiometricAuthHelper
-import com.hospitalpayroll.paystrip.domain.model.AvatarVisual
-import com.hospitalpayroll.paystrip.domain.model.EmployeeReadiness
-import com.hospitalpayroll.paystrip.domain.model.SyncStatus
+import com.hospitalpayroll.paystrip.domain.model.*
+import com.hospitalpayroll.paystrip.ui.theme.LocalLanguageCode
 import com.hospitalpayroll.paystrip.ui.theme.LocalPayStripColors
 import com.hospitalpayroll.paystrip.ui.theme.LocalReducedMotion
 import com.hospitalpayroll.paystrip.ui.theme.PayStripTypography
+import com.hospitalpayroll.paystrip.ui.theme.appStr
 import java.io.File
+
+@Composable
+fun PayrollRunState.localizedLabel(): String = when (this) {
+    PayrollRunState.DRAFT -> appStr(R.string.run_draft)
+    PayrollRunState.INPUT_VALIDATION -> appStr(R.string.run_validating)
+    PayrollRunState.CALCULATED -> appStr(R.string.run_calculated)
+    PayrollRunState.REVIEW_REQUIRED -> appStr(R.string.run_review_required)
+    PayrollRunState.RETURNED_FOR_CORRECTION -> appStr(R.string.run_returned)
+    PayrollRunState.APPROVED -> appStr(R.string.run_approved)
+    PayrollRunState.FINALIZED_LOCKED -> appStr(R.string.run_locked)
+}
+
+@Composable
+fun EmployeeReadiness.localizedLabel(): String = when (this) {
+    EmployeeReadiness.READY -> appStr(R.string.status_ready)
+    EmployeeReadiness.PENDING -> appStr(R.string.status_pending)
+    EmployeeReadiness.BLOCKED -> appStr(R.string.status_blocked)
+}
+
+@Composable
+fun UserRole.localizedLabel(): String = when (this) {
+    UserRole.EMPLOYEE -> appStr(R.string.role_employee)
+    UserRole.OPERATOR -> appStr(R.string.role_operator)
+    UserRole.APPROVER -> appStr(R.string.role_approver)
+    UserRole.ADMIN -> appStr(R.string.role_admin)
+}
+
+@Composable
+fun Department.localizedLabel(): String = when (this) {
+    Department.NURSING -> appStr(R.string.dept_nursing)
+    Department.LABORATORY -> appStr(R.string.dept_laboratory)
+    Department.PHARMACY -> appStr(R.string.dept_pharmacy)
+    Department.ADMINISTRATION -> appStr(R.string.dept_administration)
+}
+
+@Composable
+fun RoundingModeSetting.localizedLabel(): String = when (this) {
+    RoundingModeSetting.NEAREST_RUPEE -> appStr(R.string.rounding_nearest)
+    RoundingModeSetting.EXACT_PAISE -> appStr(R.string.rounding_exact)
+}
+
+@Composable
+fun AttendanceDayState.localizedLabel(): String = when (this) {
+    AttendanceDayState.PRESENT -> appStr(R.string.att_present)
+    AttendanceDayState.PAID_LEAVE -> appStr(R.string.att_paid_leave)
+    AttendanceDayState.UNPAID_LEAVE -> appStr(R.string.att_unpaid_leave)
+    AttendanceDayState.HOLIDAY -> appStr(R.string.att_holiday)
+    AttendanceDayState.NOT_RECORDED -> appStr(R.string.att_not_recorded)
+}
+
+@Composable
+fun PayslipPaymentStatus.localizedLabel(): String = when (this) {
+    PayslipPaymentStatus.PAID -> if (LocalLanguageCode.current == "gu") "ચૂકવાયેલ" else displayName
+    PayslipPaymentStatus.NOT_PAID -> if (LocalLanguageCode.current == "gu") "બાકી" else displayName
+}
+
+@Composable
+fun localizedText(en: String, gu: String): String =
+    if (LocalLanguageCode.current == "gu") gu else en
 
 enum class TactileButtonStyle { PRIMARY, SECONDARY, DANGER }
 
@@ -181,7 +241,7 @@ fun HospitalWayStripe() {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(3.dp)
+            .height(7.dp)
     ) {
         Box(Modifier.weight(1f).fillMaxHeight().background(Color(0xFF2BB3A3)))
         Box(Modifier.weight(1f).fillMaxHeight().background(Color(0xFF8E6CC0)))
@@ -227,12 +287,11 @@ fun CrossSectionHeader(text: String, modifier: Modifier = Modifier) {
             .semantics { heading() },
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .width(3.dp)
-                .height(16.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(if (colors.isDark) colors.primary else Color(0xFF0A6E69))
+        Icon(
+            imageVector = Icons.Rounded.LocalHospital,
+            contentDescription = null,
+            tint = if (colors.isDark) colors.primary else Color(0xFF0A6E69),
+            modifier = Modifier.size(16.dp)
         )
         Spacer(Modifier.width(8.dp))
         Text(
@@ -256,66 +315,94 @@ fun TactileButton(
     val reducedMotion = LocalReducedMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val scaleFactor = if (pressed && enabled && !reducedMotion) 0.985f else 1f
+    val pressOffset = if (pressed && enabled && !reducedMotion) 3.dp else 0.dp
 
     val bgColor = when (style) {
         TactileButtonStyle.PRIMARY -> colors.primary
         TactileButtonStyle.SECONDARY -> colors.card
-        TactileButtonStyle.DANGER -> colors.redBg
+        TactileButtonStyle.DANGER -> colors.card
     }
     val fgColor = when (style) {
         TactileButtonStyle.PRIMARY -> colors.onPrimary
         TactileButtonStyle.SECONDARY -> colors.primary
         TactileButtonStyle.DANGER -> colors.red
     }
+    val shadowColor = when (style) {
+        TactileButtonStyle.PRIMARY -> colors.primaryShadow
+        TactileButtonStyle.SECONDARY -> colors.secondaryShadow
+        TactileButtonStyle.DANGER -> colors.dangerShadow
+    }
     val borderStroke = when (style) {
         TactileButtonStyle.PRIMARY -> null
-        TactileButtonStyle.SECONDARY -> BorderStroke(1.5.dp, colors.primary)
-        TactileButtonStyle.DANGER -> BorderStroke(1.5.dp, colors.red.copy(alpha = 0.7f))
+        TactileButtonStyle.SECONDARY -> BorderStroke(2.dp, colors.primary)
+        TactileButtonStyle.DANGER -> BorderStroke(2.dp, colors.red)
     }
 
-    Surface(
+    Box(
         modifier = modifier
-            .scale(scaleFactor)
-            .heightIn(min = 48.dp)
+            .heightIn(min = 52.dp)
             .clip(RoundedCornerShape(10.dp))
-            .clickable(
-                enabled = enabled,
-                interactionSource = interactionSource,
-                indication = ripple(),
-                role = Role.Button,
-                onClick = onClick
-            ),
-        shape = RoundedCornerShape(10.dp),
-        color = if (enabled) bgColor else bgColor.copy(alpha = 0.45f),
-        border = borderStroke,
-        shadowElevation = if (style == TactileButtonStyle.PRIMARY && enabled && !pressed) 2.dp else 0.dp
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (leadingIcon != null) {
-                Icon(
-                    imageVector = leadingIcon,
-                    contentDescription = null,
-                    tint = if (enabled) fgColor else fgColor.copy(alpha = 0.55f),
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-            }
-            Text(
-                text = text,
-                color = if (enabled) fgColor else fgColor.copy(alpha = 0.55f),
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
-                textAlign = TextAlign.Center
+        if (enabled && (!pressed || reducedMotion)) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .padding(top = 4.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(shadowColor)
             )
         }
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .padding(top = pressOffset, bottom = 4.dp - pressOffset)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(
+                    enabled = enabled,
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onClick
+                ),
+            shape = RoundedCornerShape(10.dp),
+            color = if (enabled) bgColor else bgColor.copy(alpha = 0.45f),
+            border = borderStroke
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (leadingIcon != null) {
+                    Icon(
+                        imageVector = leadingIcon,
+                        contentDescription = null,
+                        tint = if (enabled) fgColor else fgColor.copy(alpha = 0.55f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(
+                    text = text,
+                    color = if (enabled) fgColor else fgColor.copy(alpha = 0.55f),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
     }
+}
+
+private val HospitalTagShape = GenericShape { size, _ ->
+    val notch = 9f * (size.height / 24f)
+    moveTo(notch, 0f)
+    lineTo(size.width, 0f)
+    lineTo(size.width, size.height)
+    lineTo(notch, size.height)
+    lineTo(0f, size.height / 2f)
+    close()
 }
 
 @Composable
@@ -328,9 +415,9 @@ fun HospitalTag(text: String, tone: TagTone, modifier: Modifier = Modifier) {
     }
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(HospitalTagShape)
             .background(bg)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .padding(start = 13.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -379,23 +466,34 @@ fun ClipboardChartCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = LocalPayStripColors.current
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = colors.card,
-        border = BorderStroke(1.dp, colors.line)
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .background(if (colors.isDark) colors.primary else Color(0xFF0A6E69))
-            )
+    Box(modifier = modifier.fillMaxWidth().padding(top = 12.dp)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = colors.card,
+            border = BorderStroke(8.dp, if (colors.isDark) colors.primary else Color(0xFF0A6E69))
+        ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 24.dp, bottom = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 content = content
+            )
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .offset(y = (-10).dp)
+                .width(96.dp)
+                .height(24.dp)
+                .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
+                .background(colors.clipMetal)
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .background(colors.clipMetalDark)
             )
         }
     }
@@ -451,7 +549,8 @@ fun KeyValueRow(
                 text = value,
                 style = if (useMonospaceValue) PayStripTypography.Code else PayStripTypography.BodyBold,
                 color = valueColor ?: colors.ink,
-                textAlign = TextAlign.End
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1.1f, fill = false)
             )
         }
     }
@@ -859,36 +958,45 @@ fun RubberStampBadge(text: String, color: Color? = null) {
 
 @Composable
 fun HospitalSceneBanner(modifier: Modifier = Modifier) {
-    val colors = LocalPayStripColors.current
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = colors.card,
-        border = BorderStroke(1.dp, colors.line)
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(145.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            HospitalCrossBadge(
-                size = 34.dp,
-                bgColor = colors.background,
-                crossColor = colors.primary,
-                borderColor = colors.line
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "City Care Hospital Payroll Office",
-                    style = PayStripTypography.BodyBold,
-                    color = colors.ink
-                )
-                Text(
-                    text = "Encrypted offline Realm vault & audit trail active",
-                    style = PayStripTypography.Caption,
-                    color = colors.muted
-                )
+        val sx = size.width / 340f
+        val sy = size.height / 160f
+        scale(sx, sy, pivot = Offset.Zero) {
+            drawLine(Color(0xFF9CC9C2), Offset(0f, 150f), Offset(340f, 150f), strokeWidth = 4f)
+            drawRect(Color(0xFFCDE9E4), topLeft = Offset(40f, 62f), size = Size(60f, 88f))
+            drawRect(Color(0xFFCDE9E4), topLeft = Offset(240f, 62f), size = Size(60f, 88f))
+            drawRect(Color.White, topLeft = Offset(95f, 30f), size = Size(150f, 120f))
+            drawRect(Color(0xFF0A6E69), topLeft = Offset(95f, 30f), size = Size(150f, 120f), style = Stroke(3f))
+            drawRoundRect(Color(0xFF0A6E69), topLeft = Offset(146f, 14f), size = Size(48f, 44f), cornerRadius = CornerRadius(8f, 8f))
+            drawRect(Color.White, topLeft = Offset(164f, 22f), size = Size(12f, 28f))
+            drawRect(Color.White, topLeft = Offset(156f, 30f), size = Size(28f, 12f))
+            val winColor = Color(0xFF8FCBC3)
+            listOf(
+                Offset(108f, 70f), Offset(140f, 70f), Offset(178f, 70f), Offset(210f, 70f),
+                Offset(108f, 102f), Offset(210f, 102f)
+            ).forEach { pos -> drawRect(winColor, pos, Size(22f, 18f)) }
+            listOf(
+                Offset(52f, 78f), Offset(74f, 78f), Offset(250f, 78f), Offset(272f, 78f)
+            ).forEach { pos -> drawRect(winColor, pos, Size(16f, 16f)) }
+            drawRect(Color(0xFFCDE9E4), topLeft = Offset(148f, 106f), size = Size(44f, 44f))
+            drawRect(Color(0xFF0A6E69), topLeft = Offset(148f, 106f), size = Size(44f, 44f), style = Stroke(3f))
+            drawLine(Color(0xFF0A6E69), Offset(170f, 106f), Offset(170f, 150f), strokeWidth = 3f)
+            drawLine(Color(0xFF6F5136), Offset(12f, 150f), Offset(12f, 120f), strokeWidth = 5f)
+            drawCircle(Color(0xFF4E9A62), radius = 14f, center = Offset(12f, 112f))
+            val amb = Path().apply {
+                moveTo(262f, 122f); lineTo(300f, 122f); lineTo(318f, 136f)
+                lineTo(318f, 148f); lineTo(262f, 148f); close()
             }
+            drawPath(amb, Color.White)
+            drawPath(amb, Color(0xFF14282E), style = Stroke(2f))
+            drawLine(Color(0xFFC0362C), Offset(276f, 127f), Offset(276f, 141f), strokeWidth = 5f)
+            drawLine(Color(0xFFC0362C), Offset(269f, 134f), Offset(283f, 134f), strokeWidth = 5f)
+            drawCircle(Color(0xFF14282E), radius = 7f, center = Offset(274f, 149f))
+            drawCircle(Color(0xFF14282E), radius = 7f, center = Offset(306f, 149f))
         }
     }
 }
@@ -903,15 +1011,21 @@ fun SyncStatusBanner(
     if (!offlineMode && syncStatus == SyncStatus.SYNCED && pendingCount == 0) return
     val text = when {
         offlineMode && pendingCount > 0 ->
-            "Offline: $pendingCount draft edit(s) saved in MongoDB Realm. Approval needs a connection."
+            localizedText(
+                "Offline: $pendingCount draft edit(s) saved in MongoDB Realm. Approval needs a connection.",
+                "ઓફલાઇન: $pendingCount ડ્રાફ્ટ ફેરફાર MongoDB Realm માં સુરક્ષિત છે. મંજૂરી માટે ઇન્ટરનેટ જરૂરી છે."
+            )
         offlineMode ->
-            "Offline mode: drafts stay in encrypted local Realm DB. Approval needs a connection."
+            localizedText(
+                "Offline mode: drafts stay in encrypted local Realm DB. Approval needs a connection.",
+                "ઓફલાઇન મોડ: ડ્રાફ્ટ એન્ક્રિપ્ટેડ લોકલ Realm DB માં રહેશે. મંજૂરી માટે ઇન્ટરનેટ જરૂરી છે."
+            )
         syncStatus == SyncStatus.SYNCING ->
-            "Syncing $pendingCount draft change(s)…"
+            localizedText("Syncing $pendingCount draft change(s)…", "$pendingCount ડ્રાફ્ટ ફેરફાર સિંક થઈ રહ્યા છે…")
         syncStatus == SyncStatus.QUEUED ->
-            "$pendingCount draft change(s) waiting to sync."
+            localizedText("$pendingCount draft change(s) waiting to sync.", "$pendingCount ડ્રાફ્ટ ફેરફાર સિંક માટે રાહ જુએ છે.")
         syncStatus == SyncStatus.SYNC_FAILED ->
-            "Sync failed. Changes are still saved locally."
+            localizedText("Sync failed. Changes are still saved locally.", "સિંક નિષ્ફળ. ફેરફારો લોકલી સાચવેલા છે.")
         else -> return
     }
     val colors = LocalPayStripColors.current
@@ -937,7 +1051,7 @@ fun SyncStatusBanner(
             )
             if (!offlineMode && (syncStatus == SyncStatus.QUEUED || syncStatus == SyncStatus.SYNC_FAILED)) {
                 TextButton(onClick = onRetrySync) {
-                    Text("Sync now", color = colors.amber, fontWeight = FontWeight.Bold)
+                    Text(localizedText("Sync now", "હમણાં સિંક કરો"), color = colors.amber, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -1065,7 +1179,7 @@ fun PayStripDropdownField(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = selectedText.ifBlank { "Select option" },
+                        text = selectedText.ifBlank { appStr(R.string.select_option) },
                         style = PayStripTypography.Body,
                         color = colors.ink,
                         modifier = Modifier.weight(1f)
@@ -1136,7 +1250,7 @@ fun AppLockConfirmSheet(
 
             if (appLockEnabled && showPasswordFallback) {
                 PayStripTextField(
-                    label = "Confirm account password",
+                    label = appStr(R.string.confirm_account_password),
                     value = password,
                     onValueChange = { password = it; authError = null },
                     visualTransformation = PasswordVisualTransformation(),
@@ -1144,7 +1258,7 @@ fun AppLockConfirmSheet(
                 )
             } else if (appLockEnabled) {
                 StatusNoteBanner(
-                    text = "App lock: hardware biometric or device PIN will verify your identity.",
+                    text = appStr(R.string.app_lock_biometric_note),
                     tone = TagTone.PENDING
                 )
             }
@@ -1153,6 +1267,8 @@ fun AppLockConfirmSheet(
                 StatusNoteBanner(authError!!, TagTone.BLOCKED)
             }
 
+            val enterPwErr = appStr(R.string.enter_account_password)
+            val wrongPwErr = appStr(R.string.incorrect_password)
             TactileButton(
                 text = confirmButtonText,
                 style = if (isDanger) TactileButtonStyle.DANGER else TactileButtonStyle.PRIMARY,
@@ -1162,10 +1278,10 @@ fun AppLockConfirmSheet(
                         onConfirm()
                     } else if (showPasswordFallback) {
                         if (password.isBlank()) {
-                            authError = "Enter your account password."
+                            authError = enterPwErr
                         } else {
                             onVerifyPassword(password) { ok ->
-                                if (ok) onConfirm() else authError = "Incorrect password."
+                                if (ok) onConfirm() else authError = wrongPwErr
                             }
                         }
                     } else {
@@ -1191,12 +1307,12 @@ fun AppLockConfirmSheet(
                     onClick = { showPasswordFallback = true },
                     modifier = Modifier.align(Alignment.CenterHorizontally)
                 ) {
-                    Text("Use account password instead", color = colors.primary, fontWeight = FontWeight.Bold)
+                    Text(appStr(R.string.use_password_instead), color = colors.primary, fontWeight = FontWeight.Bold)
                 }
             }
 
             TactileButton(
-                text = "Cancel",
+                text = appStr(R.string.cancel),
                 style = TactileButtonStyle.SECONDARY,
                 onClick = onDismiss
             )

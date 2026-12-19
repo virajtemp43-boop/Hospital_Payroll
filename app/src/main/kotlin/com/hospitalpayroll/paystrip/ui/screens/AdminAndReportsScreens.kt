@@ -1,12 +1,14 @@
 package com.hospitalpayroll.paystrip.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -14,26 +16,43 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hospitalpayroll.paystrip.R
 import com.hospitalpayroll.paystrip.data.repository.ActionResult
 import com.hospitalpayroll.paystrip.data.repository.PayrollAppSnapshot
+import com.hospitalpayroll.paystrip.domain.engine.InputValidationEngine
 import com.hospitalpayroll.paystrip.domain.model.*
 import com.hospitalpayroll.paystrip.domain.money.MoneyFormatter
+import com.hospitalpayroll.paystrip.domain.policy.RolePermissionPolicy
 import com.hospitalpayroll.paystrip.ui.MainViewModel
 import com.hospitalpayroll.paystrip.ui.components.*
 import com.hospitalpayroll.paystrip.ui.theme.LocalPayStripColors
 import com.hospitalpayroll.paystrip.ui.theme.PayStripTypography
+import com.hospitalpayroll.paystrip.ui.theme.appStr
+import java.math.BigDecimal
 
 /**
- * Screen 08 + Page 2 Screen 05: Admin Overview
+ * Screen 08 (Phase 2 Upgraded): Admin home overview with KPI cards, governance alerts, and full tools.
  */
 @Composable
 fun AdminHomeScreen(
@@ -43,23 +62,25 @@ fun AdminHomeScreen(
     onOpenUsers: () -> Unit,
     onOpenPayrollSettings: () -> Unit,
     onOpenAuditLog: () -> Unit,
-    onOpenDepartments: () -> Unit,
-    onOpenNewNotice: () -> Unit,
-    onOpenExportCenter: () -> Unit,
-    onOpenCalculationAudit: () -> Unit,
-    onOpenAboutDeveloper: () -> Unit
+    onOpenDepartments: () -> Unit = {},
+    onOpenNoticeComposer: () -> Unit = {},
+    onOpenExportCenter: () -> Unit = {},
+    onOpenCalculationAudit: () -> Unit = {},
+    onOpenReports: () -> Unit = {},
+    onOpenRecognition: () -> Unit = {},
+    onOpenAbout: () -> Unit = {}
 ) {
     val colors = LocalPayStripColors.current
-    val activeEmployees = snapshot.employees.filter { !it.archived }
-    val archivedCount = snapshot.employees.count { it.archived }
-    val alertsCount = snapshot.notices.count { !it.isRead }
-    val summary = snapshot.activeSummary
-    val excludedCount = summary.pendingCount + summary.blockedCount
+    val activeCount = snapshot.employees.count { !it.isArchived }
+    val archivedCount = snapshot.employees.count { it.isArchived }
+    val multiRoleCount = snapshot.users.count { it.effectiveRoles.size > 1 }
+    val pendingCorrections = snapshot.attendanceCorrections.count { it.status == AttendanceCorrectionStatus.SUBMITTED }
+    val revokedCount = snapshot.users.count { it.sessionRevoked }
 
     Column(modifier = Modifier.fillMaxSize()) {
         HospitalTopBar(
-            title = stringResource(R.string.administration),
-            unreadNoticeCount = alertsCount,
+            title = appStr(R.string.admin_overview),
+            unreadNoticeCount = snapshot.noticesForCurrentUser().count { !it.isRead },
             showBack = false,
             onNoticesClick = onOpenNotices,
             onSettingsClick = onOpenSettings
@@ -72,66 +93,107 @@ fun AdminHomeScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AdminKpiTile("Active staff", activeEmployees.size.toString(), colors.primary, Modifier.weight(1f))
-                AdminKpiTile("Archived", archivedCount.toString(), colors.muted, Modifier.weight(1f))
-                AdminKpiTile("Users", snapshot.users.size.toString(), colors.ink, Modifier.weight(1f))
-                AdminKpiTile("Alerts", alertsCount.toString(), colors.amber, Modifier.weight(1f))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AdminKpiCard(appStr(R.string.active_employees), "$activeCount", "$archivedCount ${appStr(R.string.archived).lowercase()}", Modifier.weight(1f))
+                AdminKpiCard(appStr(R.string.users_and_roles), "${snapshot.users.size}", localizedText("$multiRoleCount multi-role • $revokedCount revoked", "$multiRoleCount મલ્ટી-રોલ • $revokedCount રદ"), Modifier.weight(1f))
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AdminKpiCard(appStr(R.string.departments), "${snapshot.departments.count { it.active }}", "${snapshot.designations.size} ${appStr(R.string.designations).lowercase()}", Modifier.weight(1f))
+                AdminKpiCard(localizedText("Open alerts", "ખુલ્લી ચેતવણીઓ"), "${pendingCorrections + snapshot.noticesForCurrentUser().count { !it.isRead }}", localizedText("$pendingCorrections attendance reqs", "$pendingCorrections હાજરી વિનંતી"), Modifier.weight(1f))
             }
 
-            CrossSectionHeader("Employees by department")
-            SectionBox {
-                Department.entries.forEachIndexed { idx, dept ->
-                    if (idx > 0) HorizontalDivider(color = colors.line)
-                    val cnt = activeEmployees.count { it.department == dept }
-                    KeyValueRow(dept.displayName, "$cnt employees", showTopDivider = false)
-                }
-            }
-
-            ClipboardChartCard {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(summary.period.label, style = PayStripTypography.BodyBold, color = colors.ink)
-                    HospitalTag(summary.state.displayName, TagTone.PENDING)
-                }
-                Text(
-                    "${summary.includedCount} included, $excludedCount not included • Last import batches: ${snapshot.importBatches.size}",
-                    style = PayStripTypography.Caption,
-                    color = colors.muted
+            if (revokedCount > 0 || pendingCorrections > 0) {
+                StatusNoteBanner(
+                    localizedText(
+                        "Governance queue: $pendingCorrections pending attendance correction(s) and $revokedCount revoked device session(s) need attention.",
+                        "ગવર્નન્સ કતાર: $pendingCorrections બાકી હાજરી સુધારા અને $revokedCount રદ કરેલ ઉપકરણ સત્ર પર ધ્યાન આપવું જરૂરી છે."
+                    ),
+                    TagTone.PENDING
+                )
+            } else {
+                StatusNoteBanner(
+                    localizedText(
+                        "CityCare admin setup & controls: ${snapshot.departments.size} departments active, SoD enforced on ${snapshot.activePeriod.label}.",
+                        "સિટી કેર એડમિન નિયંત્રણો: ${snapshot.departments.size} વિભાગો સક્રિય, ${snapshot.activePeriod.label} પર SoD લાગુ."
+                    ),
+                    TagTone.READY
                 )
             }
 
-            StatusNoteBanner("Sign-in from a new phone needs review: Ravi Patel, 16 Dec, 09:14.", TagTone.PENDING)
-
-            CrossSectionHeader("Administration & governance")
+            CrossSectionHeader(appStr(R.string.org_and_setup))
             SectionBox {
-                AdminMenuRow("Users and roles", "Roles, permissions matrix, device sessions", onOpenUsers, showDivider = false)
-                AdminMenuRow("Departments, designations & categories", "Managed hospital organization lists", onOpenDepartments)
-                AdminMenuRow("Payroll settings", "Periods, components, rounding, approval", onOpenPayrollSettings)
-                AdminMenuRow("Calculation audit", "Verify payroll engine formulas & compliance", onOpenCalculationAudit)
-                AdminMenuRow("New notice", "Publish targeted staff payroll announcements", onOpenNewNotice)
-                AdminMenuRow("Export center", "Configurable CSV/PDF exports & history", onOpenExportCenter)
-                AdminMenuRow("Audit log", "Full chronological change & access log", onOpenAuditLog)
-                AdminMenuRow("Notices", "System and payroll notifications", onOpenNotices)
-                AdminMenuRow("About developer", "Viraj Garach — Atmiya University (B. Tech IT)", onOpenAboutDeveloper)
+                AdminMenuRow(
+                    localizedText("Departments, designations & categories", "વિભાગો, હોદ્દાઓ અને શ્રેણીઓ"),
+                    localizedText("Code-protected unit structure (${snapshot.departments.size} depts)", "કોડ-સુરક્ષિત એકમ માળખું (${snapshot.departments.size} વિભાગ)"),
+                    onOpenDepartments, showDivider = false
+                )
+                AdminMenuRow(
+                    localizedText("Users, multi-role & device access", "વપરાશકર્તાઓ, મલ્ટી-રોલ અને ઉપકરણ ઍક્સેસ"),
+                    localizedText("Assign roles, SoD warnings & device sessions", "ભૂમિકાઓ, SoD ચેતવણી અને સત્રો"),
+                    onOpenUsers
+                )
+                AdminMenuRow(
+                    localizedText("Compose hospital notice", "હોસ્પિટલ સૂચના લખો"),
+                    localizedText("Audience, priority, expiry & acknowledgement", "શ્રોતા, પ્રાથમિકતા, અવધિ અને સ્વીકૃતિ"),
+                    onOpenNoticeComposer
+                )
+                AdminMenuRow(
+                    appStr(R.string.notices),
+                    localizedText("Review active notices (${snapshot.noticesForCurrentUser().count { !it.isRead }} unread)", "સક્રિય સૂચનાઓ જુઓ (${snapshot.noticesForCurrentUser().count { !it.isRead }} ન વાંચેલ)"),
+                    onOpenNotices
+                )
             }
 
+            CrossSectionHeader(appStr(R.string.payroll_controls_exports_audit))
+            SectionBox {
+                AdminMenuRow(
+                    appStr(R.string.export_center),
+                    localizedText("CSV, Excel (.xlsx), PDF, Print & 11 datasets", "CSV, Excel (.xlsx), PDF, પ્રિન્ટ અને 11 ડેટાસેટ"),
+                    onOpenExportCenter, showDivider = false
+                )
+                AdminMenuRow(
+                    appStr(R.string.payroll_settings),
+                    "${appStr(R.string.payroll_settings_sub)} (${snapshot.rules.roundingMode.localizedLabel()})",
+                    onOpenPayrollSettings
+                )
+                AdminMenuRow(
+                    appStr(R.string.calculation_audit),
+                    localizedText("Verified rules & formula checks (${snapshot.calculationAuditFindings.size} items)", "ચકાસાયેલ નિયમો અને સૂત્ર તપાસ (${snapshot.calculationAuditFindings.size})"),
+                    onOpenCalculationAudit
+                )
+                AdminMenuRow(appStr(R.string.audit_log), appStr(R.string.audit_log_sub), onOpenAuditLog)
+                AdminMenuRow(
+                    appStr(R.string.nav_reports),
+                    localizedText("Trend, department bars, waterfall & attendance mix", "વલણ, વિભાગ બાર, વોટરફોલ અને હાજરી"),
+                    onOpenReports
+                )
+                AdminMenuRow(
+                    appStr(R.string.appreciation_recognition),
+                    localizedText("Manage hospital non-pay awards", "હોસ્પિટલ પ્રશંસા પુરસ્કારો સંચાલિત કરો"),
+                    onOpenRecognition
+                )
+                AdminMenuRow(appStr(R.string.about_developer), "Viraj Garach • Atmiya University", onOpenAbout)
+            }
+
+            Spacer(Modifier.height(4.dp))
             HospitalSceneBanner()
         }
     }
 }
 
 @Composable
-private fun AdminKpiTile(label: String, value: String, valueColor: Color, modifier: Modifier = Modifier) {
+private fun AdminKpiCard(label: String, value: String, subtitle: String, modifier: Modifier = Modifier) {
     val colors = LocalPayStripColors.current
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
         color = colors.card,
         border = BorderStroke(1.dp, colors.line)
     ) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            Text(value, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = valueColor)
-            Text(label, fontSize = 11.sp, color = colors.muted, maxLines = 1)
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(label, style = PayStripTypography.Caption, color = colors.muted, maxLines = 1)
+            Text(value, style = PayStripTypography.AmountLarge, color = colors.ink)
+            Text(subtitle, style = PayStripTypography.Caption, color = colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -157,7 +219,7 @@ private fun AdminMenuRow(title: String, subtitle: String, onClick: () -> Unit, s
 }
 
 /**
- * Screen 09: Users and roles (with PBKDF2 invite password + session revoke/restore)
+ * Screen 09 (Phase 2 Upgraded): Users and Multi-Role Access Management + Permission Matrix + SoD checks
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -169,12 +231,15 @@ fun UsersAndRolesScreen(
     onOpenSettings: () -> Unit
 ) {
     val colors = LocalPayStripColors.current
-    var rolesTab by remember { mutableIntStateOf(0) } // 0 = People, 1 = Permission matrix
+    val currentUser = snapshot.currentUser
     var activeSheet by remember { mutableStateOf<String?>(null) }
+    var editingUser by remember { mutableStateOf<UserAccount?>(null) }
+    var draftRoles by remember { mutableStateOf<Set<UserRole>>(emptySet()) }
     var inviteId by remember { mutableStateOf("") }
     var invitePassword by remember { mutableStateOf("") }
     var inviteRoleIdx by remember { mutableIntStateOf(0) }
     var revokeTargetIdx by remember { mutableIntStateOf(0) }
+    var showMatrix by remember { mutableStateOf(false) }
     var banner by remember { mutableStateOf<Pair<String, TagTone>?>(null) }
     val roles = listOf(UserRole.EMPLOYEE, UserRole.OPERATOR, UserRole.APPROVER, UserRole.ADMIN)
 
@@ -182,8 +247,8 @@ fun UsersAndRolesScreen(
         containerColor = colors.background,
         topBar = {
             HospitalTopBar(
-                title = stringResource(R.string.users_and_roles),
-                unreadNoticeCount = snapshot.notices.count { !it.isRead },
+                title = appStr(R.string.users_multi_role),
+                unreadNoticeCount = snapshot.noticesForCurrentUser().count { !it.isRead },
                 showBack = true,
                 onBack = onBack,
                 onNoticesClick = onOpenNotices,
@@ -191,10 +256,8 @@ fun UsersAndRolesScreen(
             )
         },
         bottomBar = {
-            if (rolesTab == 0) {
-                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp).navigationBarsPadding()) {
-                    TactileButton("Invite user", leadingIcon = Icons.Rounded.PersonAdd, onClick = { activeSheet = "invite" })
-                }
+            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp).navigationBarsPadding()) {
+                TactileButton(appStr(R.string.invite_user), leadingIcon = Icons.Rounded.PersonAdd, onClick = { activeSheet = "invite" })
             }
         }
     ) { padding ->
@@ -206,114 +269,176 @@ fun UsersAndRolesScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            FilterTabRow(listOf("People (${snapshot.users.size})", "Permission matrix"), rolesTab) { rolesTab = it }
+            if (banner != null) StatusNoteBanner(banner!!.first, banner!!.second)
 
-            if (rolesTab == 0) {
-                SectionBox {
-                    snapshot.users.forEachIndexed { idx, u ->
-                        if (idx > 0) HorizontalDivider(color = colors.line)
-                        var menuExpanded by remember { mutableStateOf(false) }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            StaffAvatarCanvas(u.avatar, size = 44.dp, photoPath = u.photoPath)
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(u.fullName, style = PayStripTypography.BodyBold, color = colors.ink)
-                                Text(
-                                    if (u.sessionRevoked) "${u.staffId} • Session revoked" else "${u.staffId} • ${u.deviceLabel}",
-                                    style = PayStripTypography.Caption,
-                                    color = if (u.sessionRevoked) colors.red else colors.muted
-                                )
+            SectionBox {
+                snapshot.users.forEachIndexed { idx, u ->
+                    if (idx > 0) HorizontalDivider(color = colors.line)
+                    val isSelf = currentUser?.userId == u.userId
+                    val hasSodPair = RolePermissionPolicy.hasOperatorApproverConflict(u.effectiveRoles)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                editingUser = u
+                                draftRoles = u.effectiveRoles
+                                activeSheet = "edit_roles"
                             }
-                            if (u.sessionRevoked) {
-                                TextButton(onClick = {
-                                    viewModel.restoreDevice(u.userId) { res ->
-                                        banner = when (res) {
-                                            is ActionResult.Success -> res.message to TagTone.READY
-                                            is ActionResult.Failure -> res.message to TagTone.BLOCKED
-                                        }
-                                    }
-                                }) {
-                                    Text("Restore", color = colors.primary)
-                                }
-                            }
-                            Box {
-                                OutlinedButton(onClick = { menuExpanded = true }) {
-                                    Text(u.role.label, color = colors.ink)
-                                }
-                                DropdownMenu(
-                                    expanded = menuExpanded,
-                                    onDismissRequest = { menuExpanded = false },
-                                    modifier = Modifier.background(colors.card)
-                                ) {
-                                    roles.forEach { role ->
-                                        DropdownMenuItem(
-                                            text = { Text(role.label, color = colors.ink) },
-                                            onClick = {
-                                                menuExpanded = false
-                                                viewModel.updateUserRole(u.userId, role) { res ->
-                                                    banner = when (res) {
-                                                        is ActionResult.Success -> res.message to TagTone.READY
-                                                        is ActionResult.Failure -> res.message to TagTone.BLOCKED
-                                                    }
-                                                }
-                                            }
-                                        )
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StaffAvatarCanvas(u.avatar, size = 44.dp, photoPath = u.photoPath)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isSelf) "${u.fullName} (You)" else u.fullName,
+                                style = PayStripTypography.BodyBold,
+                                color = colors.ink
+                            )
+                            Text(
+                                text = "${u.staffId} • ${u.rolesSummary}",
+                                style = PayStripTypography.Caption,
+                                color = if (hasSodPair) colors.amber else colors.primary
+                            )
+                            Text(
+                                text = if (u.sessionRevoked) "Session revoked" else "${u.registeredDevices.size} device(s) • ${u.deviceLabel}",
+                                style = PayStripTypography.Caption,
+                                color = if (u.sessionRevoked) colors.red else colors.muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (u.sessionRevoked) {
+                            TextButton(onClick = {
+                                viewModel.restoreDevice(u.userId) { res ->
+                                    banner = when (res) {
+                                        is ActionResult.Success -> res.message to TagTone.READY
+                                        is ActionResult.Failure -> res.message to TagTone.BLOCKED
                                     }
                                 }
+                            }) {
+                                Text("Restore", color = colors.primary, fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            OutlinedButton(onClick = {
+                                editingUser = u
+                                draftRoles = u.effectiveRoles
+                                activeSheet = "edit_roles"
+                            }) {
+                                Text(if (u.effectiveRoles.size > 1) "${u.effectiveRoles.size} roles" else u.activeRole.label, color = colors.ink)
                             }
                         }
                     }
                 }
-
-                TactileButton("Revoke a lost phone", style = TactileButtonStyle.DANGER, leadingIcon = Icons.Rounded.PhonelinkErase, onClick = { activeSheet = "revoke" })
-            } else {
-                val matrixRows = listOf(
-                    listOf("See own payslip", "Yes", "Yes", "Yes", "Yes"),
-                    listOf("Enter payroll inputs", "–", "Yes", "–", "–"),
-                    listOf("Edit employee records", "–", "Yes", "–", "Yes"),
-                    listOf("Review every employee", "–", "–", "Yes", "–"),
-                    listOf("Approve a run*", "–", "–", "Yes*", "–"),
-                    listOf("Manage users & roles", "–", "–", "–", "Yes"),
-                    listOf("Archive employees", "–", "–", "–", "Yes"),
-                    listOf("Export payroll data", "–", "Yes", "Yes", "Yes"),
-                    listOf("Read audit log", "–", "–", "Yes", "Yes")
-                )
-                Surface(shape = RoundedCornerShape(12.dp), color = colors.card, border = BorderStroke(1.dp, colors.line)) {
-                    Column(modifier = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp)) {
-                        Row(modifier = Modifier.padding(bottom = 6.dp)) {
-                            Text("Can do", modifier = Modifier.width(155.dp), style = PayStripTypography.Caption, fontWeight = FontWeight.Bold, color = colors.primary)
-                            listOf("Employee", "Operator", "Approver", "Admin").forEach { col ->
-                                Text(col, modifier = Modifier.width(74.dp), style = PayStripTypography.Caption, fontWeight = FontWeight.Bold, color = colors.primary)
-                            }
-                        }
-                        matrixRows.forEach { row ->
-                            HorizontalDivider(color = colors.line)
-                            Row(modifier = Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(row[0], modifier = Modifier.width(155.dp), style = PayStripTypography.Caption, color = colors.ink)
-                                row.drop(1).forEach { cell ->
-                                    Text(
-                                        cell,
-                                        modifier = Modifier.width(74.dp),
-                                        style = PayStripTypography.Caption,
-                                        fontWeight = if (cell.startsWith("Yes")) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (cell.startsWith("Yes")) colors.green else colors.muted
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                Text("* Separation of duties: you can never approve a run you prepared, imported, or modified.", style = PayStripTypography.Caption, color = colors.muted)
             }
 
-            if (banner != null) StatusNoteBanner(banner!!.first, banner!!.second)
+            TactileButton(
+                text = if (showMatrix) "Hide permission matrix" else "Show role permission matrix",
+                style = TactileButtonStyle.SECONDARY,
+                leadingIcon = Icons.Rounded.GridView,
+                onClick = { showMatrix = !showMatrix }
+            )
+
+            if (showMatrix) {
+                CrossSectionHeader("Role Permission Matrix (Domain-Enforced)")
+                SectionBox {
+                    val keyPerms = listOf(
+                        "Own payslips & calendar" to Permission.VIEW_OWN_PAYSLIP,
+                        "Edit employees & inputs" to Permission.EDIT_EMPLOYEE_PAYROLL,
+                        "Import spreadsheets" to Permission.IMPORT_FILES,
+                        "Approve payroll runs" to Permission.APPROVE_PAYROLL,
+                        "Finalize & lock run" to Permission.FINALIZE_LOCK_PAYROLL,
+                        "Manage depts & notices" to Permission.MANAGE_DEPARTMENTS,
+                        "Users & role assignments" to Permission.MANAGE_USERS_ROLES,
+                        "Export datasets" to Permission.EXPORT_RECORDS
+                    )
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                        Text("Capability", style = PayStripTypography.Caption, fontWeight = FontWeight.Bold, color = colors.ink, modifier = Modifier.weight(1.8f))
+                        listOf("EMP", "OPR", "APR", "ADM").forEach { col ->
+                            Text(col, style = PayStripTypography.Caption, fontWeight = FontWeight.Bold, color = colors.primary, modifier = Modifier.weight(0.6f))
+                        }
+                    }
+                    keyPerms.forEach { (label, perm) ->
+                        HorizontalDivider(color = colors.line)
+                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, style = PayStripTypography.Caption, color = colors.ink, modifier = Modifier.weight(1.8f))
+                            roles.forEach { r ->
+                                val ok = RolePermissionPolicy.hasPermission(r, perm)
+                                Text(
+                                    text = if (ok) "✓" else "—",
+                                    color = if (ok) colors.green else colors.muted,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(0.6f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            CrossSectionHeader("Separation of duties rule")
+            StatusNoteBanner(
+                "A user holding Operator + Approver (e.g. Dev Trivedi) can view/switch modes, but cannot approve any run they prepared or contributed edits to.",
+                TagTone.PENDING
+            )
+
+            TactileButton("Revoke a lost phone", style = TactileButtonStyle.DANGER, leadingIcon = Icons.Rounded.PhonelinkErase, onClick = { activeSheet = "revoke" })
         }
     }
 
     when (activeSheet) {
+        "edit_roles" -> editingUser?.let { target ->
+            val isSelf = currentUser?.userId == target.userId
+            val hasConflict = RolePermissionPolicy.hasOperatorApproverConflict(draftRoles)
+            ModalBottomSheet(onDismissRequest = { activeSheet = null }, containerColor = colors.card) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("Roles for ${target.fullName}", style = PayStripTypography.PageTitle, color = colors.ink)
+                    if (isSelf) {
+                        StatusNoteBanner("Admins cannot modify their own roles. Ask another Admin.", TagTone.BLOCKED)
+                    }
+                    roles.forEach { r ->
+                        val checked = r in draftRoles
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !isSelf) {
+                                    draftRoles = if (checked) (draftRoles - r) else (draftRoles + r)
+                                }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                enabled = !isSelf,
+                                onCheckedChange = { on -> draftRoles = if (on) (draftRoles + r) else (draftRoles - r) }
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(r.label, style = PayStripTypography.BodyBold, color = colors.ink)
+                                Text(r.summary, style = PayStripTypography.Caption, color = colors.muted)
+                            }
+                        }
+                    }
+                    if (hasConflict) {
+                        StatusNoteBanner("SoD alert: Combining Operator + Approver triggers per-run preparer/contributor blocking.", TagTone.PENDING)
+                    }
+                    TactileButton("Save role set", enabled = !isSelf && draftRoles.isNotEmpty(), onClick = {
+                        viewModel.updateUserRoles(target.userId, draftRoles) { res ->
+                            activeSheet = null
+                            banner = when (res) {
+                                is ActionResult.Success -> res.message to TagTone.READY
+                                is ActionResult.Failure -> res.message to TagTone.BLOCKED
+                            }
+                        }
+                    })
+                    TactileButton("Cancel", style = TactileButtonStyle.SECONDARY, onClick = { activeSheet = null })
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+        }
         "invite" -> ModalBottomSheet(onDismissRequest = { activeSheet = null }, containerColor = colors.card) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding(),
@@ -405,8 +530,8 @@ fun AuditLogScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         HospitalTopBar(
-            title = stringResource(R.string.audit_log),
-            unreadNoticeCount = snapshot.notices.count { !it.isRead },
+            title = appStr(R.string.audit_log),
+            unreadNoticeCount = snapshot.noticesForCurrentUser().count { !it.isRead },
             showBack = false,
             onNoticesClick = onOpenNotices,
             onSettingsClick = onOpenSettings
@@ -419,7 +544,15 @@ fun AuditLogScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            FilterTabRow(listOf("All", "Payroll", "Access", "Exports"), filterTab) { filterTab = it }
+            FilterTabRow(
+                listOf(
+                    appStr(R.string.all),
+                    appStr(R.string.nav_payroll),
+                    localizedText("Access", "ઍક્સેસ"),
+                    appStr(R.string.nav_exports)
+                ),
+                filterTab
+            ) { filterTab = it }
 
             if (filtered.isEmpty()) {
                 StatusNoteBanner("No entries in this filter.", TagTone.PENDING)
@@ -457,13 +590,13 @@ fun AuditLogScreen(
             ) {
                 Text(ev.actionTitle, style = PayStripTypography.PageTitle, color = colors.ink)
                 SectionBox {
-                    KeyValueRow("Who", ev.actorName, showTopDivider = false)
-                    KeyValueRow("When", ev.timestampLabel)
-                    KeyValueRow("Period", ev.periodLabel)
-                    KeyValueRow("Reference", ev.referenceId, useMonospaceValue = true)
-                    KeyValueRow("Details", ev.detailNote)
+                    KeyValueRow(appStr(R.string.audit_who), ev.actorName, showTopDivider = false)
+                    KeyValueRow(appStr(R.string.audit_when), ev.timestampLabel)
+                    KeyValueRow(appStr(R.string.audit_period), ev.periodLabel)
+                    KeyValueRow(appStr(R.string.audit_reference), ev.referenceId, useMonospaceValue = true)
+                    KeyValueRow(appStr(R.string.audit_details), ev.detailNote)
                 }
-                TactileButton("Close", style = TactileButtonStyle.SECONDARY, onClick = { selectedEvent = null })
+                TactileButton(appStr(R.string.close), style = TactileButtonStyle.SECONDARY, onClick = { selectedEvent = null })
                 Spacer(Modifier.height(8.dp))
             }
         }
@@ -484,9 +617,14 @@ fun PayrollSettingsScreen(
 ) {
     val colors = LocalPayStripColors.current
     val rules = snapshot.rules
+    var cutoffDayText by remember(rules) { mutableStateOf(rules.cutoffDay.toString()) }
+    var pfFlatText by remember(rules) { mutableStateOf(rules.pfFlatAmount.stripTrailingZeros().toPlainString()) }
+    var ptFlatText by remember(rules) { mutableStateOf(rules.ptFlatAmount.stripTrailingZeros().toPlainString()) }
+    var otRateText by remember(rules) { mutableStateOf(rules.overtimeHourlyRate.stripTrailingZeros().toPlainString()) }
+    var unpaidRateText by remember(rules) { mutableStateOf(rules.unpaidLeaveDailyRate.stripTrailingZeros().toPlainString()) }
     val roundingModes = listOf(RoundingModeSetting.NEAREST_RUPEE, RoundingModeSetting.EXACT_PAISE)
     var roundingIdx by remember(rules) { mutableIntStateOf(roundingModes.indexOf(rules.roundingMode).coerceAtLeast(0)) }
-    val sepOptions = listOf("No" to false, "Yes" to true)
+    val sepOptions = listOf(appStr(R.string.no) to false, appStr(R.string.yes) to true)
     var sepIdx by remember(rules) { mutableIntStateOf(if (rules.preparerMayApprove) 1 else 0) }
     var showConfirmSheet by remember { mutableStateOf(false) }
     var banner by remember { mutableStateOf<Pair<String, TagTone>?>(null) }
@@ -495,8 +633,8 @@ fun PayrollSettingsScreen(
         containerColor = colors.background,
         topBar = {
             HospitalTopBar(
-                title = stringResource(R.string.payroll_settings),
-                unreadNoticeCount = snapshot.notices.count { !it.isRead },
+                title = appStr(R.string.payroll_settings),
+                unreadNoticeCount = snapshot.noticesForCurrentUser().count { !it.isRead },
                 showBack = true,
                 onBack = onBack,
                 onNoticesClick = onOpenNotices,
@@ -505,7 +643,25 @@ fun PayrollSettingsScreen(
         },
         bottomBar = {
             Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp).navigationBarsPadding()) {
-                TactileButton("Save changes", leadingIcon = Icons.Rounded.Save, onClick = { showConfirmSheet = true })
+                TactileButton(appStr(R.string.save_changes), leadingIcon = Icons.Rounded.Save, onClick = {
+                    when (
+                        val check = InputValidationEngine.validatePayrollSettings(
+                            cutoffDayRaw = cutoffDayText,
+                            pfFlatRaw = pfFlatText,
+                            ptFlatRaw = ptFlatText,
+                            overtimeRateRaw = otRateText,
+                            unpaidLeaveRateRaw = unpaidRateText
+                        )
+                    ) {
+                        is InputValidationEngine.PayrollSettingsValidation.Invalid -> {
+                            banner = check.message to TagTone.BLOCKED
+                        }
+                        is InputValidationEngine.PayrollSettingsValidation.Valid -> {
+                            banner = null
+                            showConfirmSheet = true
+                        }
+                    }
+                })
             }
         }
     ) { padding ->
@@ -517,40 +673,77 @@ fun PayrollSettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Text("Changes apply from January 2027. Finalized runs never change.", style = PayStripTypography.Body, color = colors.ink)
+            StatusNoteBanner(
+                appStr(R.string.settings_policy_banner_fmt, rules.version),
+                TagTone.PENDING
+            )
 
-            CrossSectionHeader("Periods")
+            CrossSectionHeader(appStr(R.string.section_periods))
             SectionBox {
-                KeyValueRow("Cycle", rules.cycleLabel, showTopDivider = false)
-                KeyValueRow("Input cut-off", "${rules.cutoffDay}th")
+                KeyValueRow(appStr(R.string.cycle), rules.cycleLabel, showTopDivider = false)
             }
+            PayStripTextField(
+                label = appStr(R.string.cutoff_day_label),
+                value = cutoffDayText,
+                onValueChange = { cutoffDayText = it.filter { ch -> ch.isDigit() }.take(2); banner = null },
+                placeholder = "25",
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                leadingIcon = Icons.Rounded.Event
+            )
 
-            CrossSectionHeader("Components and rules")
-            SectionBox {
-                KeyValueRow("Provident fund, sample", "${MoneyFormatter.formatInr(rules.pfFlatAmount)} flat", showTopDivider = false)
-                KeyValueRow("Professional tax, sample", "${MoneyFormatter.formatInr(rules.ptFlatAmount)} flat")
-                KeyValueRow("Overtime hourly rate", "${MoneyFormatter.formatInr(rules.overtimeHourlyRate)}/hr")
-            }
+            CrossSectionHeader(appStr(R.string.section_components_rules))
+            PayStripTextField(
+                label = appStr(R.string.pf_flat_label),
+                value = pfFlatText,
+                onValueChange = { pfFlatText = it; banner = null },
+                placeholder = "1800",
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                leadingIcon = Icons.Rounded.Savings
+            )
+            PayStripTextField(
+                label = appStr(R.string.pt_flat_label),
+                value = ptFlatText,
+                onValueChange = { ptFlatText = it; banner = null },
+                placeholder = "200",
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                leadingIcon = Icons.Rounded.ReceiptLong
+            )
+            PayStripTextField(
+                label = appStr(R.string.ot_rate_label),
+                value = otRateText,
+                onValueChange = { otRateText = it; banner = null },
+                placeholder = "300",
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                leadingIcon = Icons.Rounded.Schedule
+            )
+            PayStripTextField(
+                label = appStr(R.string.unpaid_leave_rate_label),
+                value = unpaidRateText,
+                onValueChange = { unpaidRateText = it; banner = null },
+                placeholder = "1450",
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                leadingIcon = Icons.Rounded.EventBusy
+            )
 
             PayStripDropdownField(
-                label = "Net pay rounding",
-                selectedText = roundingModes[roundingIdx].displayName,
-                options = roundingModes.map { it.displayName },
+                label = appStr(R.string.net_pay_rounding),
+                selectedText = roundingModes[roundingIdx].localizedLabel(),
+                options = listOf(RoundingModeSetting.NEAREST_RUPEE.localizedLabel(), RoundingModeSetting.EXACT_PAISE.localizedLabel()),
                 onSelect = { roundingIdx = it }
             )
 
-            CrossSectionHeader("Approval and import")
+            CrossSectionHeader(appStr(R.string.section_approval_import))
             PayStripDropdownField(
-                label = "Preparer may approve",
+                label = appStr(R.string.preparer_may_approve),
                 selectedText = sepOptions[sepIdx].first,
                 options = sepOptions.map { it.first },
                 onSelect = { sepIdx = it }
             )
             SectionBox {
-                KeyValueRow("Import types", rules.supportedImportTypes, showTopDivider = false)
+                KeyValueRow(appStr(R.string.import_types), rules.supportedImportTypes, showTopDivider = false)
             }
 
-            Text("Sample rules. Confirm statutory values with a payroll professional.", style = PayStripTypography.Caption, color = colors.muted)
+            Text(appStr(R.string.settings_footer_note), style = PayStripTypography.Caption, color = colors.muted)
 
             if (banner != null) StatusNoteBanner(banner!!.first, banner!!.second)
         }
@@ -562,10 +755,28 @@ fun PayrollSettingsScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Apply from January 2027?", style = PayStripTypography.PageTitle, color = colors.ink)
-                Text("The December 2026 run is not affected.", style = PayStripTypography.Body, color = colors.muted)
-                TactileButton("Confirm", onClick = {
-                    viewModel.savePayrollSettings(roundingModes[roundingIdx], sepOptions[sepIdx].second) { res ->
+                Text(appStr(R.string.save_rule_version_q), style = PayStripTypography.PageTitle, color = colors.ink)
+                Text(
+                    appStr(R.string.save_rule_version_desc),
+                    style = PayStripTypography.Body,
+                    color = colors.muted
+                )
+                SectionBox {
+                    KeyValueRow(appStr(R.string.input_cutoff), "${cutoffDayText}th", showTopDivider = false)
+                    KeyValueRow("PF / PT", "₹$pfFlatText / ₹$ptFlatText")
+                    KeyValueRow("OT / Leave", "₹$otRateText/hr • ₹$unpaidRateText/day")
+                    KeyValueRow(appStr(R.string.net_pay_rounding), roundingModes[roundingIdx].localizedLabel())
+                }
+                TactileButton(appStr(R.string.confirm), onClick = {
+                    viewModel.savePayrollSettings(
+                        cutoffDayRaw = cutoffDayText,
+                        pfFlatRaw = pfFlatText,
+                        ptFlatRaw = ptFlatText,
+                        overtimeRateRaw = otRateText,
+                        unpaidLeaveRateRaw = unpaidRateText,
+                        roundingMode = roundingModes[roundingIdx],
+                        preparerMayApprove = sepOptions[sepIdx].second
+                    ) { res ->
                         showConfirmSheet = false
                         banner = when (res) {
                             is ActionResult.Success -> res.message to TagTone.READY
@@ -573,7 +784,7 @@ fun PayrollSettingsScreen(
                         }
                     }
                 })
-                TactileButton("Cancel", style = TactileButtonStyle.SECONDARY, onClick = { showConfirmSheet = false })
+                TactileButton(appStr(R.string.cancel), style = TactileButtonStyle.SECONDARY, onClick = { showConfirmSheet = false })
                 Spacer(Modifier.height(8.dp))
             }
         }
@@ -581,7 +792,7 @@ fun PayrollSettingsScreen(
 }
 
 /**
- * Screen 17 + Page 2 Screen 14: Reports (Trend, Department, Gross to net, Attendance + Export Center)
+ * Screen 17 (Phase 2 Upgraded): Reports with 4 genuine Compose Canvas visual charts + tables + Export Center CTA
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -590,28 +801,42 @@ fun ReportsScreen(
     viewModel: MainViewModel,
     onOpenNotices: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenExportCenter: () -> Unit
+    onOpenExportCenter: () -> Unit = {}
 ) {
     val colors = LocalPayStripColors.current
     val context = LocalContext.current
+    val textMeasurer = rememberTextMeasurer()
     val summary = snapshot.activeSummary
     val includePaise = snapshot.rules.roundingMode == RoundingModeSetting.EXACT_PAISE
-    var activeTab by remember { mutableIntStateOf(0) } // 0=Trend, 1=Department, 2=Gross to net, 3=Attendance
+    var activeTab by remember { mutableIntStateOf(0) } // 0 Trend, 1 Department, 2 Gross->Net, 3 Attendance
     var showExportSheet by remember { mutableStateOf(false) }
     var banner by remember { mutableStateOf<Pair<String, TagTone>?>(null) }
 
-    val maxDept = remember(summary) { summary.departmentTotals.maxOfOrNull { it.netPayable.toFloat() }?.coerceAtLeast(1f) ?: 1f }
-    val novTotal = remember(snapshot.novemberPayslips) {
-        snapshot.novemberPayslips.fold(MoneyFormatter.ZERO) { acc, p -> acc.add(p.netPayable) }
+    val sortedDepts = remember(summary) {
+        summary.departmentTotals.sortedByDescending { it.netPayable }
     }
-    val decAttendance = remember(snapshot.attendanceDays) {
-        snapshot.attendanceDays.filter { it.periodId == "2026-12" }
+    val novGross = remember(snapshot.novemberPayslips) {
+        snapshot.novemberPayslips.fold(BigDecimal.ZERO) { a, p -> a.add(p.grossEarnings) }
+    }
+    val novDed = remember(snapshot.novemberPayslips) {
+        snapshot.novemberPayslips.fold(BigDecimal.ZERO) { a, p -> a.add(p.totalDeductions) }
+    }
+    val novNet = remember(snapshot.novemberPayslips) {
+        snapshot.novemberPayslips.fold(BigDecimal.ZERO) { a, p -> a.add(p.netPayable) }
+    }
+    val octGross = MoneyFormatter.ofRupees(1660000)
+    val octDed = MoneyFormatter.ofRupees(126250)
+    val octNet = MoneyFormatter.ofRupees(1533750)
+
+    fun formatLakhs(amount: BigDecimal): String {
+        val l = amount.toDouble() / 100000.0
+        return String.format(java.util.Locale.US, "₹%.1fL", l)
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
         HospitalTopBar(
-            title = stringResource(R.string.nav_reports),
-            unreadNoticeCount = snapshot.notices.count { !it.isRead },
+            title = appStr(R.string.nav_reports),
+            unreadNoticeCount = snapshot.noticesForCurrentUser().count { !it.isRead },
             showBack = false,
             onNoticesClick = onOpenNotices,
             onSettingsClick = onOpenSettings
@@ -624,83 +849,510 @@ fun ReportsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            FilterTabRow(listOf("Trend", "Department", "Gross to net", "Attendance"), activeTab) { activeTab = it }
+            FilterTabRow(
+                listOf(
+                    appStr(R.string.report_tab_trend),
+                    appStr(R.string.report_tab_department),
+                    appStr(R.string.report_tab_gross_net),
+                    appStr(R.string.report_tab_attendance)
+                ),
+                activeTab
+            ) { activeTab = it }
 
             when (activeTab) {
                 0 -> {
-                    Text("Payroll net by month, ₹. October and November cover 48 finalized staff. ${summary.period.label} is ${summary.state.displayName.lowercase()} with ${summary.includedCount}.", style = PayStripTypography.Body, color = colors.ink)
-                    val octTotal = MoneyFormatter.ofRupees(1533750)
-                    val months = listOf(
-                        "October 2026 (48 paid)" to octTotal,
-                        "November 2026 (48 paid)" to novTotal,
-                        "${summary.period.label} (${summary.state.displayName.lowercase()}, ${summary.includedCount})" to summary.netPayableTotal
-                    )
-                    val maxMonth = months.maxOf { it.second.toFloat() }.coerceAtLeast(1f)
+                    val momDelta = summary.netPayableTotal.subtract(novNet)
+                    val momPct = if (novNet > BigDecimal.ZERO) {
+                        (momDelta.toDouble() / novNet.toDouble() * 100.0)
+                    } else 0.0
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AdminKpiCard("Oct 2026 Net", formatLakhs(octNet), "48 finalized", Modifier.weight(1f))
+                        AdminKpiCard("Nov 2026 Net", formatLakhs(novNet), "48 paid", Modifier.weight(1f))
+                        AdminKpiCard(
+                            "${summary.period.label.take(3)} Draft",
+                            formatLakhs(summary.netPayableTotal),
+                            String.format(java.util.Locale.US, "%+.1f%% vs Nov", momPct),
+                            Modifier.weight(1f)
+                        )
+                    }
+
+                    CrossSectionHeader("1. Monthly trend & area curve")
                     SectionBox {
-                        months.forEachIndexed { idx, (label, amt) ->
-                            if (idx > 0) HorizontalDivider(color = colors.line)
-                            Column(modifier = Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(label, style = PayStripTypography.BodyBold, color = colors.ink)
-                                    Text(MoneyFormatter.formatInr(amt, includePaise), style = PayStripTypography.BodyBold, color = colors.ink)
-                                }
-                                val frac = (amt.toFloat() / maxMonth).coerceIn(0.04f, 1f)
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(frac)
-                                        .height(10.dp)
-                                        .background(if (idx == 2) colors.amber else colors.primary, RoundedCornerShape(3.dp))
+                        val months = listOf("Oct 26", "Nov 26", "${summary.period.label.take(3)} 26")
+                        val grossSeries = listOf(octGross.toFloat(), novGross.toFloat(), summary.grossEarningsTotal.toFloat())
+                        val netSeries = listOf(octNet.toFloat(), novNet.toFloat(), summary.netPayableTotal.toFloat())
+                        val dedSeries = listOf(octDed.toFloat(), novDed.toFloat(), summary.totalDeductions.toFloat())
+                        val maxVal = (grossSeries.maxOrNull() ?: 1f).coerceAtLeast(1f) * 1.15f
+                        val gridColor = colors.line
+                        val labelColor = colors.muted
+
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(225.dp)
+                                .padding(top = 12.dp, bottom = 4.dp)
+                        ) {
+                            val leftPad = 46.dp.toPx()
+                            val rightPad = 24.dp.toPx()
+                            val topPad = 22.dp.toPx()
+                            val bottomPad = 28.dp.toPx()
+                            val plotW = (size.width - leftPad - rightPad).coerceAtLeast(1f)
+                            val plotH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+                            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+
+                            for (step in 0..3) {
+                                val frac = step / 3f
+                                val y = topPad + plotH * (1f - frac)
+                                drawLine(
+                                    color = gridColor,
+                                    start = Offset(leftPad, y),
+                                    end = Offset(leftPad + plotW, y),
+                                    strokeWidth = 1.2f,
+                                    pathEffect = if (step == 0) null else dashEffect
+                                )
+                                val tickText = formatLakhs(BigDecimal((maxVal * frac).toDouble()))
+                                val measured = textMeasurer.measure(
+                                    tickText,
+                                    TextStyle(fontSize = 10.sp, color = labelColor)
+                                )
+                                drawText(
+                                    textLayoutResult = measured,
+                                    topLeft = Offset(0f, y - measured.size.height / 2f)
                                 )
                             }
+
+                            months.forEachIndexed { idx, lbl ->
+                                val x = leftPad + plotW * (idx / (months.size - 1).toFloat())
+                                val m = textMeasurer.measure(
+                                    lbl,
+                                    TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = labelColor)
+                                )
+                                drawText(m, topLeft = Offset(x - m.size.width / 2f, topPad + plotH + 8.dp.toPx()))
+                            }
+
+                            fun coords(vals: List<Float>): List<Offset> = vals.mapIndexed { idx, v ->
+                                val x = leftPad + plotW * (idx / (vals.size - 1).toFloat())
+                                val y = topPad + plotH * (1f - (v / maxVal).coerceIn(0f, 1f))
+                                Offset(x, y)
+                            }
+
+                            val netPts = coords(netSeries)
+                            val areaPath = Path().apply {
+                                moveTo(netPts.first().x, topPad + plotH)
+                                netPts.forEach { lineTo(it.x, it.y) }
+                                lineTo(netPts.last().x, topPad + plotH)
+                                close()
+                            }
+                            drawPath(
+                                path = areaPath,
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(Color(0xFF0B6E69).copy(alpha = 0.24f), Color.Transparent),
+                                    startY = topPad,
+                                    endY = topPad + plotH
+                                )
+                            )
+
+                            fun drawCurve(pts: List<Offset>, color: Color, rawValues: List<Float>, showTags: Boolean) {
+                                val linePath = Path().apply {
+                                    pts.forEachIndexed { i, p ->
+                                        if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
+                                    }
+                                }
+                                drawPath(linePath, color = color, style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                                pts.forEachIndexed { i, p ->
+                                    drawCircle(Color.White, radius = 5.5.dp.toPx(), center = p)
+                                    drawCircle(color, radius = 3.8.dp.toPx(), center = p)
+                                    if (showTags) {
+                                        val tag = formatLakhs(BigDecimal(rawValues[i].toDouble()))
+                                        val m = textMeasurer.measure(tag, TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Bold, color = color))
+                                        drawText(
+                                            m,
+                                            topLeft = Offset(
+                                                (p.x - m.size.width / 2f).coerceIn(leftPad, leftPad + plotW - m.size.width),
+                                                (p.y - m.size.height - 6.dp.toPx()).coerceAtLeast(0f)
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+
+                            drawCurve(coords(grossSeries), Color(0xFF0B6E69), grossSeries, showTags = true)
+                            drawCurve(netPts, Color(0xFF2E7D32), netSeries, showTags = false)
+                            drawCurve(coords(dedSeries), Color(0xFFD97706), dedSeries, showTags = false)
+                        }
+                        Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            LegendDot("Gross", Color(0xFF0B6E69))
+                            LegendDot("Net Payable", Color(0xFF2E7D32))
+                            LegendDot("Deductions", Color(0xFFD97706))
                         }
                     }
+
+                    CrossSectionHeader("2. Side-by-side Gross vs Net bars")
+                    SectionBox {
+                        val pairs = listOf(
+                            Triple("Oct 26", octGross.toFloat(), octNet.toFloat()),
+                            Triple("Nov 26", novGross.toFloat(), novNet.toFloat()),
+                            Triple("${summary.period.label.take(3)} 26", summary.grossEarningsTotal.toFloat(), summary.netPayableTotal.toFloat())
+                        )
+                        val maxBar = pairs.maxOf { maxOf(it.second, it.third) }.coerceAtLeast(1f) * 1.15f
+                        val labelColor = colors.muted
+                        val gridColor = colors.line
+                        Canvas(modifier = Modifier.fillMaxWidth().height(175.dp).padding(vertical = 10.dp)) {
+                            val leftPad = 14.dp.toPx()
+                            val rightPad = 14.dp.toPx()
+                            val bottomPad = 24.dp.toPx()
+                            val topPad = 18.dp.toPx()
+                            val plotW = (size.width - leftPad - rightPad).coerceAtLeast(1f)
+                            val plotH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+                            drawLine(gridColor, Offset(leftPad, topPad + plotH), Offset(leftPad + plotW, topPad + plotH), strokeWidth = 1.5f)
+                            val groupW = plotW / pairs.size
+                            val barW = (groupW * 0.28f).coerceAtMost(28.dp.toPx())
+                            val gap = 6.dp.toPx()
+                            pairs.forEachIndexed { idx, (lbl, g, n) ->
+                                val cx = leftPad + groupW * idx + groupW / 2f
+                                val gH = (g / maxBar).coerceIn(0.05f, 1f) * plotH
+                                val nH = (n / maxBar).coerceIn(0.05f, 1f) * plotH
+                                drawRoundRect(
+                                    color = Color(0xFF0A5C5A),
+                                    topLeft = Offset(cx - barW - gap / 2f, topPad + plotH - gH),
+                                    size = Size(barW, gH),
+                                    cornerRadius = CornerRadius(6f, 6f)
+                                )
+                                drawRoundRect(
+                                    color = Color(0xFF2BB3A3),
+                                    topLeft = Offset(cx + gap / 2f, topPad + plotH - nH),
+                                    size = Size(barW, nH),
+                                    cornerRadius = CornerRadius(6f, 6f)
+                                )
+                                val mLbl = textMeasurer.measure(lbl, TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = labelColor))
+                                drawText(mLbl, topLeft = Offset(cx - mLbl.size.width / 2f, topPad + plotH + 5.dp.toPx()))
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            LegendDot("Gross Earnings", Color(0xFF0A5C5A))
+                            LegendDot("Net Disbursed", Color(0xFF2BB3A3))
+                        }
+                    }
+
+                    SectionBox {
+                        KeyValueRow("October 2026 (48 staff)", MoneyFormatter.formatInr(octNet, includePaise), showTopDivider = false)
+                        KeyValueRow("November 2026 (48 paid)", MoneyFormatter.formatInr(novNet, includePaise))
+                        KeyValueRow("${summary.period.label} (${summary.includedCount} ready)", MoneyFormatter.formatInr(summary.netPayableTotal, includePaise), valueColor = colors.primary)
+                    }
                 }
+
                 1 -> {
-                    Text(
-                        "Net payable by department, ${summary.period.label} (${summary.includedCount} included), ₹.",
-                        style = PayStripTypography.Body,
-                        color = colors.ink
-                    )
+                    val totalDeptNet = sortedDepts.fold(BigDecimal.ZERO) { a, d -> a.add(d.netPayable) }.coerceAtLeast(BigDecimal.ONE)
+
+                    CrossSectionHeader("1. Department share ring chart")
                     SectionBox {
-                        summary.departmentTotals.sortedByDescending { it.netPayable }.forEachIndexed { idx, dept ->
-                            if (idx > 0) HorizontalDivider(color = colors.line)
-                            Column(modifier = Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("${dept.department.displayName} (${dept.staffCount})", style = PayStripTypography.BodyBold, color = colors.ink)
-                                    Text(MoneyFormatter.formatInr(dept.netPayable, includePaise), style = PayStripTypography.BodyBold, color = colors.ink)
+                        val inkColor = colors.ink
+                        val mutedColor = colors.muted
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            Canvas(modifier = Modifier.size(146.dp)) {
+                                val strokeW = 24.dp.toPx()
+                                val arcSize = Size(size.width - strokeW, size.height - strokeW)
+                                val topLeft = Offset(strokeW / 2f, strokeW / 2f)
+                                var startAngle = -90f
+                                sortedDepts.forEach { dept ->
+                                    val sweep = (dept.netPayable.toFloat() / totalDeptNet.toFloat()) * 360f
+                                    if (sweep > 0.5f) {
+                                        drawArc(
+                                            color = Color(dept.department.accentHex),
+                                            startAngle = startAngle,
+                                            sweepAngle = (sweep - 2.5f).coerceAtLeast(1f),
+                                            useCenter = false,
+                                            topLeft = topLeft,
+                                            size = arcSize,
+                                            style = Stroke(width = strokeW, cap = StrokeCap.Butt)
+                                        )
+                                    }
+                                    startAngle += sweep
                                 }
-                                val frac = (dept.netPayable.toFloat() / maxDept).coerceIn(0.04f, 1f)
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(frac)
-                                        .height(10.dp)
-                                        .background(Color(dept.department.accentHex), RoundedCornerShape(3.dp))
+                                val centerAmt = textMeasurer.measure(
+                                    formatLakhs(summary.netPayableTotal),
+                                    TextStyle(fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = inkColor)
                                 )
+                                val centerSub = textMeasurer.measure(
+                                    "${summary.includedCount} Ready",
+                                    TextStyle(fontSize = 10.sp, color = mutedColor)
+                                )
+                                drawText(
+                                    centerAmt,
+                                    topLeft = Offset((size.width - centerAmt.size.width) / 2f, size.height / 2f - centerAmt.size.height + 2.dp.toPx())
+                                )
+                                drawText(
+                                    centerSub,
+                                    topLeft = Offset((size.width - centerSub.size.width) / 2f, size.height / 2f + 2.dp.toPx())
+                                )
+                            }
+
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                sortedDepts.forEach { dept ->
+                                    val sharePct = (dept.netPayable.toDouble() / totalDeptNet.toDouble()) * 100.0
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Box(Modifier.size(10.dp).background(Color(dept.department.accentHex), RoundedCornerShape(3.dp)))
+                                        Text(
+                                            text = "${dept.departmentDisplayName} (${String.format(java.util.Locale.US, "%.0f%%", sharePct)})",
+                                            style = PayStripTypography.Caption,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.ink,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    CrossSectionHeader("2. Ranked department payout bars")
+                    val maxDept = (sortedDepts.maxOfOrNull { it.netPayable.toFloat() } ?: 1f).coerceAtLeast(1f)
+                    SectionBox {
+                        Column(modifier = Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            sortedDepts.forEach { dept ->
+                                val pct = (dept.netPayable.toDouble() / totalDeptNet.toDouble()) * 100.0
+                                val frac = (dept.netPayable.toFloat() / maxDept).coerceIn(0.06f, 1f)
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("${dept.departmentDisplayName} • ${dept.staffCount} staff", style = PayStripTypography.BodyBold, color = colors.ink)
+                                        Text(
+                                            "${MoneyFormatter.formatInr(dept.netPayable, includePaise)} (${String.format(java.util.Locale.US, "%.1f%%", pct)})",
+                                            style = PayStripTypography.Caption,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(dept.department.accentHex)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(14.dp)
+                                            .background(Color(dept.department.bgHex).copy(alpha = 0.6f), RoundedCornerShape(7.dp))
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(frac)
+                                                .fillMaxHeight()
+                                                .background(
+                                                    brush = Brush.horizontalGradient(
+                                                        listOf(Color(dept.department.accentHex), Color(dept.department.accentHex).copy(alpha = 0.78f))
+                                                    ),
+                                                    shape = RoundedCornerShape(7.dp)
+                                                )
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
+
                 2 -> {
-                    Text("How ${summary.period.label} gross pay becomes net pay (${summary.includedCount} employees), ₹.", style = PayStripTypography.Body, color = colors.ink)
+                    val grossF = summary.grossEarningsTotal.toFloat().coerceAtLeast(1f)
+                    val pfPtF = summary.pfTotal.add(summary.ptTotal).toFloat()
+                    val leaveOtherF = summary.unpaidLeaveTotal.add(summary.otherDeductionTotal).toFloat()
+                    val netF = summary.netPayableTotal.toFloat()
+                    val takeHomePct = ((netF / grossF) * 100f).coerceIn(0f, 100f)
+
+                    CrossSectionHeader("1. Bridge waterfall (Gross to Net)")
+                    val steps = listOf(
+                        Triple("Gross", 0f to grossF, Color(0xFF0A6E69)),
+                        Triple("-PF/PT", (grossF - pfPtF) to grossF, Color(0xFFD97706)),
+                        Triple("-Leave", netF to (grossF - pfPtF), Color(0xFFC0362C)),
+                        Triple("Net Pay", 0f to netF, Color(0xFF2E7D32))
+                    )
+                    val labelColor = colors.muted
+                    val gridColor = colors.line
+                    SectionBox {
+                        Canvas(modifier = Modifier.fillMaxWidth().height(205.dp).padding(vertical = 12.dp)) {
+                            val leftPad = 12.dp.toPx()
+                            val rightPad = 12.dp.toPx()
+                            val topPad = 22.dp.toPx()
+                            val bottomPad = 26.dp.toPx()
+                            val plotW = (size.width - leftPad - rightPad).coerceAtLeast(1f)
+                            val plotH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+                            val colW = (plotW / (steps.size * 1.65f)).coerceAtMost(48.dp.toPx())
+                            val gap = (plotW - colW * steps.size) / (steps.size + 1)
+                            val bridgeDash = PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f)
+
+                            drawLine(gridColor, Offset(leftPad, topPad + plotH), Offset(leftPad + plotW, topPad + plotH), strokeWidth = 1.5f)
+
+                            val rects = steps.mapIndexed { idx, (lbl, range, barColor) ->
+                                val x = leftPad + gap + idx * (colW + gap)
+                                val topY = topPad + plotH * (1f - (range.second / grossF).coerceIn(0f, 1f))
+                                val botY = topPad + plotH * (1f - (range.first / grossF).coerceIn(0f, 1f))
+                                drawRoundRect(
+                                    color = barColor,
+                                    topLeft = Offset(x, topY),
+                                    size = Size(colW, (botY - topY).coerceAtLeast(8f)),
+                                    cornerRadius = CornerRadius(8f, 8f)
+                                )
+                                val deltaVal = (range.second - range.first).coerceAtLeast(0f)
+                                val valTag = (if (lbl.startsWith("-")) "-" else "") + formatLakhs(BigDecimal(deltaVal.toDouble()))
+                                val mVal = textMeasurer.measure(valTag, TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Bold, color = barColor))
+                                drawText(mVal, topLeft = Offset(x + colW / 2f - mVal.size.width / 2f, (topY - mVal.size.height - 4.dp.toPx()).coerceAtLeast(0f)))
+                                val mLbl = textMeasurer.measure(lbl, TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = labelColor))
+                                drawText(mLbl, topLeft = Offset(x + colW / 2f - mLbl.size.width / 2f, topPad + plotH + 6.dp.toPx()))
+                                Triple(x, topY, botY)
+                            }
+                            for (i in 0 until rects.lastIndex) {
+                                val connectY = if (i == 0) rects[i].second else rects[i].third
+                                drawLine(
+                                    color = labelColor.copy(alpha = 0.6f),
+                                    start = Offset(rects[i].first + colW, connectY),
+                                    end = Offset(rects[i + 1].first, connectY),
+                                    strokeWidth = 1.5f,
+                                    pathEffect = bridgeDash
+                                )
+                            }
+                        }
+                    }
+
+                    CrossSectionHeader("2. Take-home payout efficiency")
+                    SectionBox {
+                        val inkColor = colors.ink
+                        val mutedColor = colors.muted
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            Canvas(modifier = Modifier.width(138.dp).height(84.dp)) {
+                                val stroke = 14.dp.toPx()
+                                val arcSize = Size(size.width - stroke, (size.width - stroke))
+                                drawArc(
+                                    color = gridColor,
+                                    startAngle = 180f,
+                                    sweepAngle = 180f,
+                                    useCenter = false,
+                                    topLeft = Offset(stroke / 2f, stroke / 2f),
+                                    size = arcSize,
+                                    style = Stroke(width = stroke, cap = StrokeCap.Round)
+                                )
+                                drawArc(
+                                    color = Color(0xFF0B6E69),
+                                    startAngle = 180f,
+                                    sweepAngle = 180f * (takeHomePct / 100f),
+                                    useCenter = false,
+                                    topLeft = Offset(stroke / 2f, stroke / 2f),
+                                    size = arcSize,
+                                    style = Stroke(width = stroke, cap = StrokeCap.Round)
+                                )
+                                val pctTxt = textMeasurer.measure(
+                                    String.format(java.util.Locale.US, "%.1f%%", takeHomePct),
+                                    TextStyle(fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = inkColor)
+                                )
+                                drawText(pctTxt, topLeft = Offset((size.width - pctTxt.size.width) / 2f, size.height - pctTxt.size.height - 6.dp.toPx()))
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Net-to-Gross Ratio", style = PayStripTypography.BodyBold, color = colors.ink)
+                                Text(
+                                    "Staff retain ${String.format(java.util.Locale.US, "%.1f%%", takeHomePct)} of Gross pay; ${String.format(java.util.Locale.US, "%.1f%%", 100f - takeHomePct)} goes to statutory PF/PT & leave deductions.",
+                                    style = PayStripTypography.Caption,
+                                    color = mutedColor
+                                )
+                            }
+                        }
+                    }
+
                     SectionBox {
                         KeyValueRow("Recurring pay", MoneyFormatter.formatInr(summary.recurringPayTotal, includePaise), showTopDivider = false)
-                        KeyValueRow("Overtime this period", MoneyFormatter.formatInr(summary.overtimeTotal, includePaise))
-                        KeyValueRow("Gross earnings", MoneyFormatter.formatInr(summary.grossEarningsTotal, includePaise))
-                        KeyValueRow("Provident fund (sample)", "−${MoneyFormatter.formatInr(summary.pfTotal, includePaise)}", valueColor = colors.red)
-                        KeyValueRow("Professional tax (sample)", "−${MoneyFormatter.formatInr(summary.ptTotal, includePaise)}", valueColor = colors.red)
-                        KeyValueRow("Unpaid leave", "−${MoneyFormatter.formatInr(summary.unpaidLeaveTotal, includePaise)}", valueColor = colors.red)
-                        KeyValueRow("Net payable", MoneyFormatter.formatInr(summary.netPayableTotal, includePaise), valueColor = colors.primary)
+                        KeyValueRow("Overtime earnings", MoneyFormatter.formatInr(summary.overtimeTotal, includePaise))
+                        KeyValueRow("Approved arrears", MoneyFormatter.formatInr(summary.arrearsTotal, includePaise))
+                        KeyValueRow("Gross earnings", MoneyFormatter.formatInr(summary.grossEarningsTotal, includePaise), valueColor = colors.primary)
+                        KeyValueRow("PF + PT statutory", MoneyFormatter.formatInr(summary.pfTotal.add(summary.ptTotal), includePaise))
+                        KeyValueRow("Unpaid leave + other", MoneyFormatter.formatInr(summary.unpaidLeaveTotal.add(summary.otherDeductionTotal), includePaise))
+                        KeyValueRow("Net payable", MoneyFormatter.formatInr(summary.netPayableTotal, includePaise), valueColor = colors.green)
                     }
                 }
-                else -> {
-                    Text("Recorded staff-days (1–15 December 2026 sample). Missing data stays 'Not recorded' and is not counted as absence.", style = PayStripTypography.Body, color = colors.ink)
+
+                3 -> {
+                    CrossSectionHeader("1. Attendance distribution ring (${summary.period.label})")
+                    val periodDays = snapshot.attendanceDays.filter { it.periodId == summary.period.periodId }
+                    val pCount = periodDays.count { it.state == AttendanceDayState.PRESENT }
+                    val plCount = periodDays.count { it.state == AttendanceDayState.PAID_LEAVE }
+                    val ulCount = periodDays.count { it.state == AttendanceDayState.UNPAID_LEAVE }
+                    val nrCount = periodDays.count { it.state == AttendanceDayState.NOT_RECORDED }
+                    val totalMarks = (pCount + plCount + ulCount + nrCount).coerceAtLeast(1)
+                    val segments = listOf(
+                        Triple("Present", pCount, Color(0xFF2E7D32)),
+                        Triple("Paid leave", plCount, Color(0xFF0369A1)),
+                        Triple("Unpaid", ulCount, Color(0xFFC0362C)),
+                        Triple("Not recorded (?)", nrCount, Color(0xFFD97706))
+                    )
+                    val inkColor = colors.ink
+                    val mutedColor = colors.muted
+
                     SectionBox {
-                        KeyValueRow("Present", decAttendance.count { it.state == AttendanceDayState.PRESENT }.toString(), showTopDivider = false)
-                        KeyValueRow("Weekly off", decAttendance.count { it.state == AttendanceDayState.WEEKLY_OFF }.toString())
-                        KeyValueRow("Paid leave", decAttendance.count { it.state == AttendanceDayState.PAID_LEAVE }.toString())
-                        KeyValueRow("Unpaid leave", decAttendance.count { it.state == AttendanceDayState.UNPAID_LEAVE }.toString())
-                        KeyValueRow("Absent", decAttendance.count { it.state == AttendanceDayState.ABSENT }.toString())
-                        KeyValueRow("Not recorded (not absence)", decAttendance.count { it.state == AttendanceDayState.NOT_RECORDED }.toString())
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            Canvas(modifier = Modifier.size(136.dp)) {
+                                val strokeW = 22.dp.toPx()
+                                val arcSize = Size(size.width - strokeW, size.height - strokeW)
+                                val topLeft = Offset(strokeW / 2f, strokeW / 2f)
+                                var angle = -90f
+                                segments.forEach { (_, cnt, segColor) ->
+                                    val sweep = (cnt.toFloat() / totalMarks.toFloat()) * 360f
+                                    if (sweep > 0.5f) {
+                                        drawArc(
+                                            color = segColor,
+                                            startAngle = angle,
+                                            sweepAngle = (sweep - 2.5f).coerceAtLeast(1f),
+                                            useCenter = false,
+                                            topLeft = topLeft,
+                                            size = arcSize,
+                                            style = Stroke(width = strokeW)
+                                        )
+                                    }
+                                    angle += sweep
+                                }
+                                val mTot = textMeasurer.measure("$totalMarks", TextStyle(fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = inkColor))
+                                val mSub = textMeasurer.measure("Day marks", TextStyle(fontSize = 10.sp, color = mutedColor))
+                                drawText(mTot, topLeft = Offset((size.width - mTot.size.width) / 2f, size.height / 2f - mTot.size.height + 2.dp.toPx()))
+                                drawText(mSub, topLeft = Offset((size.width - mSub.size.width) / 2f, size.height / 2f + 2.dp.toPx()))
+                            }
+
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                segments.forEach { (lbl, cnt, segColor) ->
+                                    val pct = (cnt.toDouble() / totalMarks.toDouble()) * 100.0
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Box(Modifier.size(10.dp).background(segColor, RoundedCornerShape(3.dp)))
+                                        Text(
+                                            text = "$lbl: $cnt (${String.format(java.util.Locale.US, "%.0f%%", pct)})",
+                                            style = PayStripTypography.Caption,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = inkColor
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Canvas(modifier = Modifier.fillMaxWidth().height(26.dp).padding(bottom = 12.dp)) {
+                            var curX = 0f
+                            segments.forEach { (_, cnt, segColor) ->
+                                val w = size.width * (cnt.toFloat() / totalMarks.toFloat())
+                                if (w > 0f) {
+                                    drawRect(segColor, Offset(curX, 0f), Size(w, size.height))
+                                    curX += w
+                                }
+                            }
+                        }
+                    }
+
+                    SectionBox {
+                        KeyValueRow("Present marks", "$pCount", showTopDivider = false)
+                        KeyValueRow("Paid leave marks", "$plCount")
+                        KeyValueRow("Unpaid leave marks", "$ulCount")
+                        KeyValueRow("Not recorded marks (?)", "$nrCount")
+                        KeyValueRow("Pending / Blocked staff in run", "${summary.pendingCount + summary.blockedCount}")
                     }
                 }
             }
@@ -712,8 +1364,8 @@ fun ReportsScreen(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            TactileButton("Quick CSV", style = TactileButtonStyle.SECONDARY, leadingIcon = Icons.Rounded.FileDownload, modifier = Modifier.weight(1f), onClick = { showExportSheet = true })
-            TactileButton("Export center", leadingIcon = Icons.Rounded.TableChart, modifier = Modifier.weight(1.2f), onClick = onOpenExportCenter)
+            TactileButton(appStr(R.string.quick_csv), style = TactileButtonStyle.SECONDARY, leadingIcon = Icons.Rounded.FileDownload, modifier = Modifier.weight(1f), onClick = { showExportSheet = true })
+            TactileButton(appStr(R.string.export_center_btn), leadingIcon = Icons.Rounded.TableView, modifier = Modifier.weight(1f), onClick = onOpenExportCenter)
         }
     }
 
@@ -723,17 +1375,30 @@ fun ReportsScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Export report", style = PayStripTypography.PageTitle, color = colors.ink)
-                Text("The file contains salary details. Share it only with authorised staff.", style = PayStripTypography.Body, color = colors.muted)
-                TactileButton("Export CSV", onClick = {
+                Text(localizedText("Export report", "રિપોર્ટ એક્સપોર્ટ કરો"), style = PayStripTypography.PageTitle, color = colors.ink)
+                Text(localizedText("The file contains salary details. Share it only with authorised staff.", "આ ફાઇલમાં પગારની વિગતો છે. માત્ર અધિકૃત સ્ટાફ સાથે શેર કરો."), style = PayStripTypography.Body, color = colors.muted)
+                TactileButton(localizedText("Export CSV", "CSV એક્સપોર્ટ કરો"), onClick = {
                     showExportSheet = false
                     viewModel.exportPayrollReportCsv(context) { msg ->
                         banner = msg to TagTone.READY
                     }
                 })
-                TactileButton("Cancel", style = TactileButtonStyle.SECONDARY, onClick = { showExportSheet = false })
+                TactileButton(localizedText("Open full Export Center (XLSX / PDF / Print)", "સંપૂર્ણ એક્સપોર્ટ સેન્ટર ખોલો (XLSX / PDF / પ્રિન્ટ)"), style = TactileButtonStyle.SECONDARY, onClick = {
+                    showExportSheet = false
+                    onOpenExportCenter()
+                })
+                TactileButton(appStr(R.string.cancel), style = TactileButtonStyle.SECONDARY, onClick = { showExportSheet = false })
                 Spacer(Modifier.height(8.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun LegendDot(label: String, color: Color) {
+    val colors = LocalPayStripColors.current
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Box(modifier = Modifier.size(10.dp).background(color, RoundedCornerShape(3.dp)))
+        Text(label, style = PayStripTypography.Caption, color = colors.ink)
     }
 }

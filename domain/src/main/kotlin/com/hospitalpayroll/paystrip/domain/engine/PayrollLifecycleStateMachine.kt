@@ -1,11 +1,6 @@
 package com.hospitalpayroll.paystrip.domain.engine
 
-import com.hospitalpayroll.paystrip.domain.model.ComplianceRuleSet
-import com.hospitalpayroll.paystrip.domain.model.PayrollRunCalculationSummary
-import com.hospitalpayroll.paystrip.domain.model.PayrollRunRecord
-import com.hospitalpayroll.paystrip.domain.model.PayrollRunState
-import com.hospitalpayroll.paystrip.domain.model.Permission
-import com.hospitalpayroll.paystrip.domain.model.UserAccount
+import com.hospitalpayroll.paystrip.domain.model.*
 import com.hospitalpayroll.paystrip.domain.policy.RolePermissionPolicy
 import java.time.LocalDateTime
 
@@ -16,8 +11,8 @@ sealed interface TransitionOutcome {
 
 /**
  * Formal payroll run lifecycle state machine enforcing preconditions,
- * online requirement for approvals/finalization, separation of duties,
- * and period-level locking.
+ * online requirement for approvals/finalization, separation of duties
+ * (including multi-role guards), and period-level locking.
  */
 object PayrollLifecycleStateMachine {
 
@@ -26,7 +21,7 @@ object PayrollLifecycleStateMachine {
         summary: PayrollRunCalculationSummary,
         actor: UserAccount
     ): TransitionOutcome {
-        if (!RolePermissionPolicy.hasPermission(actor.role, Permission.CALCULATE_PAYROLL)) {
+        if (!RolePermissionPolicy.hasPermission(actor, Permission.CALCULATE_PAYROLL)) {
             return TransitionOutcome.Rejected("Your role cannot submit a payroll run for review.")
         }
         if (run.state == PayrollRunState.FINALIZED_LOCKED) {
@@ -44,7 +39,11 @@ object PayrollLifecycleStateMachine {
             return TransitionOutcome.Rejected("At least one ready employee is required before submitting.")
         }
         return TransitionOutcome.Success(
-            updatedRun = run.copy(state = PayrollRunState.REVIEW_REQUIRED, returnReason = null),
+            updatedRun = run.copy(
+                state = PayrollRunState.REVIEW_REQUIRED,
+                returnReason = null,
+                contributorIds = run.contributorIds + actor.userId
+            ),
             auditMessage = "Submitted ${summary.period.label} calculation (${summary.includedCount} staff) for approval"
         )
     }
@@ -56,7 +55,7 @@ object PayrollLifecycleStateMachine {
         rules: ComplianceRuleSet,
         isOnline: Boolean
     ): TransitionOutcome {
-        if (!RolePermissionPolicy.hasPermission(actor.role, Permission.APPROVE_PAYROLL)) {
+        if (!RolePermissionPolicy.hasPermission(actor, Permission.APPROVE_PAYROLL)) {
             return TransitionOutcome.Rejected("Only an authorized approver can approve payroll.")
         }
         if (!isOnline) {
@@ -68,8 +67,11 @@ object PayrollLifecycleStateMachine {
         if (run.state != PayrollRunState.REVIEW_REQUIRED && run.state != PayrollRunState.DRAFT) {
             return TransitionOutcome.Rejected("Only runs awaiting review can be approved.")
         }
-        if (!rules.preparerMayApprove && actor.userId == run.preparedById) {
-            return TransitionOutcome.Rejected("Separation of duties: the preparer (${run.preparedByName}) cannot approve this run.")
+        val touchedByActor = actor.userId == run.preparedById || run.contributorIds.contains(actor.userId)
+        if (!rules.preparerMayApprove && touchedByActor) {
+            return TransitionOutcome.Rejected(
+                "Separation of duties: ${actor.fullName} prepared or modified this run and cannot approve it even with multiple roles."
+            )
         }
         if (summary.includedCount <= 0) {
             return TransitionOutcome.Rejected("Cannot approve a run with zero ready employees.")
@@ -93,7 +95,7 @@ object PayrollLifecycleStateMachine {
         reason: String,
         isOnline: Boolean
     ): TransitionOutcome {
-        if (!RolePermissionPolicy.hasPermission(actor.role, Permission.APPROVE_PAYROLL)) {
+        if (!RolePermissionPolicy.hasPermission(actor, Permission.APPROVE_PAYROLL)) {
             return TransitionOutcome.Rejected("Only an authorized approver can return a payroll run.")
         }
         if (!isOnline) {
@@ -122,7 +124,7 @@ object PayrollLifecycleStateMachine {
         isOnline: Boolean,
         now: LocalDateTime = LocalDateTime.now()
     ): TransitionOutcome {
-        if (!RolePermissionPolicy.hasPermission(actor.role, Permission.FINALIZE_LOCK_PAYROLL)) {
+        if (!RolePermissionPolicy.hasPermission(actor, Permission.FINALIZE_LOCK_PAYROLL)) {
             return TransitionOutcome.Rejected("Your role cannot finalize and lock payroll.")
         }
         if (!isOnline) {

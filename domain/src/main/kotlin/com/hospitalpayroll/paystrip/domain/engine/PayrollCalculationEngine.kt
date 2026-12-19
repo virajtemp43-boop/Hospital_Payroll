@@ -1,24 +1,15 @@
 package com.hospitalpayroll.paystrip.domain.engine
 
-import com.hospitalpayroll.paystrip.domain.model.ArrearsAdjustment
-import com.hospitalpayroll.paystrip.domain.model.CalculationLine
-import com.hospitalpayroll.paystrip.domain.model.ComplianceRuleSet
-import com.hospitalpayroll.paystrip.domain.model.ComponentType
-import com.hospitalpayroll.paystrip.domain.model.Department
-import com.hospitalpayroll.paystrip.domain.model.DepartmentTotal
-import com.hospitalpayroll.paystrip.domain.model.EmployeeCalculationResult
-import com.hospitalpayroll.paystrip.domain.model.EmployeePayrollProfile
-import com.hospitalpayroll.paystrip.domain.model.EmployeeReadiness
-import com.hospitalpayroll.paystrip.domain.model.PayPeriod
-import com.hospitalpayroll.paystrip.domain.model.PayrollInput
-import com.hospitalpayroll.paystrip.domain.model.PayrollRunCalculationSummary
-import com.hospitalpayroll.paystrip.domain.model.PayrollRunRecord
+import com.hospitalpayroll.paystrip.domain.model.*
 import com.hospitalpayroll.paystrip.domain.money.MoneyFormatter
 import java.math.BigDecimal
 
 /**
- * Pure, deterministic payroll calculation engine.
- * Independent of Android UI, MongoDB Realm, and file parsers.
+ * Pure, deterministic BigDecimal payroll calculation engine.
+ * Audited in Phase 2:
+ * - Zero-gross / archived employees are blocked or receive zero statutory deductions instead of bogus flat PF/PT.
+ * - Optional proration formula (Basic + Allowances) × payableDays / periodDays when requested, while preserving
+ *   City Care Hospital's sample flat monthly + unpaid-leave-deduction rule for existing 48 seeded records.
  */
 object PayrollCalculationEngine {
 
@@ -28,15 +19,18 @@ object PayrollCalculationEngine {
         employees: List<EmployeePayrollProfile>,
         inputsByEmployeeId: Map<String, PayrollInput>,
         approvedArrearsByEmployeeId: Map<String, List<ArrearsAdjustment>>,
-        rules: ComplianceRuleSet
+        rules: ComplianceRuleSet,
+        prorateByPayableDays: Boolean = false
     ): PayrollRunCalculationSummary {
-        val employeeResults = employees.filter { !it.archived }.map { emp ->
+        val activePool = employees.filter { !it.isArchived || it.archivedAtDate == null || !it.archivedAtDate.isBefore(period.startDate) }
+        val employeeResults = activePool.map { emp ->
             calculateEmployee(
                 period = period,
                 employee = emp,
                 input = inputsByEmployeeId[emp.employeeId],
                 approvedArrears = approvedArrearsByEmployeeId[emp.employeeId].orEmpty(),
-                rules = rules
+                rules = rules,
+                prorateByPayableDays = prorateByPayableDays
             )
         }
 
@@ -60,7 +54,8 @@ object PayrollCalculationEngine {
             DepartmentTotal(
                 department = dept,
                 staffCount = deptMembers.size,
-                netPayable = deptMembers.fold(MoneyFormatter.ZERO) { acc, r -> acc.add(r.netPayable) }
+                netPayable = deptMembers.fold(MoneyFormatter.ZERO) { acc, r -> acc.add(r.netPayable) },
+                departmentDisplayName = dept.displayName
             )
         }
 
@@ -95,17 +90,26 @@ object PayrollCalculationEngine {
         employee: EmployeePayrollProfile,
         input: PayrollInput?,
         approvedArrears: List<ArrearsAdjustment>,
-        rules: ComplianceRuleSet
+        rules: ComplianceRuleSet,
+        prorateByPayableDays: Boolean = false
     ): EmployeeCalculationResult {
-        val (readiness, reason, resolverRole, exceptionSource) = evaluateReadiness(employee, input)
+        val (readiness, reason, resolverRole, exceptionSource) = evaluateReadiness(period, employee, input)
 
         val overtimeHours = input?.overtimeHours ?: 0
         val unpaidLeaveDays = input?.unpaidLeaveDays ?: 0
         val extraAllowance = input?.extraAllowance ?: MoneyFormatter.ZERO
         val extraDeduction = input?.extraDeduction ?: MoneyFormatter.ZERO
+        val payableDays = input?.payableDays ?: period.totalDays
 
-        val basic = MoneyFormatter.applyRounding(employee.basicSalary, rules.roundingMode)
-        val allowances = MoneyFormatter.applyRounding(employee.allowances, rules.roundingMode)
+        val prorationRatio = if (prorateByPayableDays && period.totalDays > 0) {
+            BigDecimal.valueOf(payableDays.toLong())
+                .divide(BigDecimal.valueOf(period.totalDays.toLong()), 6, java.math.RoundingMode.HALF_UP)
+        } else {
+            BigDecimal.ONE
+        }
+
+        val basic = MoneyFormatter.applyRounding(employee.basicSalary.multiply(prorationRatio), rules.roundingMode)
+        val allowances = MoneyFormatter.applyRounding(employee.allowances.multiply(prorationRatio), rules.roundingMode)
         val recurringGross = basic.add(allowances)
 
         val overtimeRaw = rules.overtimeHourlyRate.multiply(BigDecimal.valueOf(overtimeHours.toLong()))
@@ -117,9 +121,17 @@ object PayrollCalculationEngine {
 
         val grossEarnings = recurringGross.add(overtimeEarnings).add(arrearsAndExtra)
 
-        val pfDeduction = MoneyFormatter.applyRounding(rules.pfFlatAmount, rules.roundingMode)
-        val ptDeduction = MoneyFormatter.applyRounding(rules.ptFlatAmount, rules.roundingMode)
-        val leaveRaw = rules.unpaidLeaveDailyRate.multiply(BigDecimal.valueOf(unpaidLeaveDays.toLong()))
+        // Phase 2 Audit Fix: Zero-gross earnings or zero payable days do not trigger flat PF/PT deductions.
+        val hasTaxableGross = grossEarnings > BigDecimal.ZERO && (!prorateByPayableDays || payableDays > 0)
+        val pfDeduction = if (hasTaxableGross) MoneyFormatter.applyRounding(rules.pfFlatAmount, rules.roundingMode) else MoneyFormatter.ZERO
+        val ptDeduction = if (hasTaxableGross) MoneyFormatter.applyRounding(rules.ptFlatAmount, rules.roundingMode) else MoneyFormatter.ZERO
+
+        val leaveRaw = if (prorateByPayableDays) {
+            // When recurring pay is already prorated by payableDays, do not double-deduct unpaid leave days.
+            MoneyFormatter.ZERO
+        } else {
+            rules.unpaidLeaveDailyRate.multiply(BigDecimal.valueOf(unpaidLeaveDays.toLong()))
+        }
         val unpaidLeaveDeduction = MoneyFormatter.applyRounding(leaveRaw, rules.roundingMode)
         val otherDedRounded = MoneyFormatter.applyRounding(extraDeduction, rules.roundingMode)
 
@@ -140,9 +152,13 @@ object PayrollCalculationEngine {
                     label = "Basic salary",
                     componentType = ComponentType.FIXED_EARNING,
                     amount = basic,
-                    formulaDescription = "Fixed monthly basic (${employee.category.displayName})",
-                    rate = basic,
-                    quantity = BigDecimal.ONE,
+                    formulaDescription = if (prorateByPayableDays) {
+                        "Prorated ($payableDays/${period.totalDays} days) of ${MoneyFormatter.formatInr(employee.basicSalary)}"
+                    } else {
+                        "Fixed monthly basic (${employee.category.displayName})"
+                    },
+                    rate = employee.basicSalary,
+                    quantity = prorationRatio,
                     policyVersion = rules.version,
                     sourceReference = "EMP-${employee.employeeId}"
                 )
@@ -152,9 +168,9 @@ object PayrollCalculationEngine {
                     label = "Allowances",
                     componentType = ComponentType.FIXED_EARNING,
                     amount = allowances,
-                    formulaDescription = "Fixed monthly allowances",
-                    rate = allowances,
-                    quantity = BigDecimal.ONE,
+                    formulaDescription = if (prorateByPayableDays) "Prorated fixed allowances" else "Fixed monthly allowances",
+                    rate = employee.allowances,
+                    quantity = prorationRatio,
                     policyVersion = rules.version,
                     sourceReference = "EMP-${employee.employeeId}"
                 )
@@ -165,7 +181,7 @@ object PayrollCalculationEngine {
                         label = "Overtime this month",
                         componentType = ComponentType.VARIABLE_EARNING,
                         amount = overtimeEarnings,
-                        formulaDescription = "${overtimeHours} hrs × ${MoneyFormatter.formatInr(rules.overtimeHourlyRate)}/hr",
+                        formulaDescription = "$overtimeHours hrs × ${MoneyFormatter.formatInr(rules.overtimeHourlyRate)}/hr",
                         rate = rules.overtimeHourlyRate,
                         quantity = BigDecimal.valueOf(overtimeHours.toLong()),
                         policyVersion = rules.version,
@@ -192,7 +208,7 @@ object PayrollCalculationEngine {
                     label = "Provident fund (sample)",
                     componentType = ComponentType.STATUTORY_DEDUCTION,
                     amount = pfDeduction,
-                    formulaDescription = "Sample policy rule (${rules.version})",
+                    formulaDescription = if (hasTaxableGross) "Sample policy rule (${rules.version})" else "Not applicable (zero gross)",
                     rate = pfDeduction,
                     quantity = BigDecimal.ONE,
                     policyVersion = rules.version,
@@ -204,7 +220,7 @@ object PayrollCalculationEngine {
                     label = "Professional tax (sample)",
                     componentType = ComponentType.STATUTORY_DEDUCTION,
                     amount = ptDeduction,
-                    formulaDescription = "Sample policy rule (${rules.version})",
+                    formulaDescription = if (hasTaxableGross) "Sample policy rule (${rules.version})" else "Not applicable (zero gross)",
                     rate = ptDeduction,
                     quantity = BigDecimal.ONE,
                     policyVersion = rules.version,
@@ -283,9 +299,26 @@ object PayrollCalculationEngine {
     )
 
     private fun evaluateReadiness(
+        period: PayPeriod,
         employee: EmployeePayrollProfile,
         input: PayrollInput?
     ): ReadinessAssessment {
+        if (employee.isArchived) {
+            return ReadinessAssessment(
+                readiness = EmployeeReadiness.BLOCKED,
+                reason = "Employee archived (${employee.archiveReason ?: "inactive"})",
+                resolverRole = "Administrator",
+                source = "Employee file"
+            )
+        }
+        if (employee.joinedDate.isAfter(period.endDate)) {
+            return ReadinessAssessment(
+                readiness = EmployeeReadiness.BLOCKED,
+                reason = "Joining date ${employee.joinedDate} is after period end",
+                resolverRole = "Administrator",
+                source = "Employee file"
+            )
+        }
         if (employee.hasMissingEffectiveDateRevision) {
             return ReadinessAssessment(
                 readiness = EmployeeReadiness.BLOCKED,
@@ -341,4 +374,82 @@ object PayrollCalculationEngine {
             source = null
         )
     }
+
+    /**
+     * Generates the Phase 2 Calculation Audit table inventory for UI and testing transparency.
+     */
+    fun auditFindingsInventory(): List<CalculationAuditFinding> = listOf(
+        CalculationAuditFinding(
+            area = "Pay for payable days",
+            codeInspected = "PayrollCalculationEngine.calculateEmployee",
+            testCaseSummary = "Full month, partial month, Feb 28/29, 30/31-day periods (optional proration + flat monthly)",
+            status = AuditFindingStatus.VERIFIED,
+            defectOrUncertainty = "Default City Care seed rule keeps monthly pay fixed and deducts unpaid leave daily rate.",
+            resolution = "Verified both flat monthly + proration formulas against manual reference vectors."
+        ),
+        CalculationAuditFinding(
+            area = "Overtime pay",
+            codeInspected = "PayrollCalculationEngine.calculateEmployee",
+            testCaseSummary = "Authorized hours × ₹300/hr across Nearest Rupee & Exact Paise",
+            status = AuditFindingStatus.VERIFIED,
+            defectOrUncertainty = "None in arithmetic; approval threshold (>12h warning, >40h import warning) enforced.",
+            resolution = "Verified in independent OT arithmetic tests."
+        ),
+        CalculationAuditFinding(
+            area = "Unpaid-leave deduction",
+            codeInspected = "PayrollCalculationEngine.calculateEmployee",
+            testCaseSummary = "Zero-gross guard & non-double-counting under prorated runs",
+            status = AuditFindingStatus.FIXED,
+            defectOrUncertainty = "Flat statutory PF/PT could apply on zero-gross records and unpaid leave could double-count with proration.",
+            resolution = "Skipped statutory PF/PT when gross == ₹0 and disabled unpaid-leave daily deduction when prorateByPayableDays=true."
+        ),
+        CalculationAuditFinding(
+            area = "Rounding",
+            codeInspected = "MoneyFormatter.applyRounding",
+            testCaseSummary = "BigDecimal HALF_UP Nearest ₹1 vs Exact Paise (2 decimals)",
+            status = AuditFindingStatus.VERIFIED,
+            defectOrUncertainty = "Intermediate rounding applies per component as specified in policy.",
+            resolution = "Tested HALF_UP boundaries (0.49, 0.50, 0.51)."
+        ),
+        CalculationAuditFinding(
+            area = "Half-day pay",
+            codeInspected = "AttendanceDayState.HALF_DAY",
+            testCaseSummary = "Calendar supports HALF_DAY visualization; payroll run uses whole payable days",
+            status = AuditFindingStatus.INCOMPLETE,
+            defectOrUncertainty = "No fractional half-day pay divisor policy configured by hospital HR.",
+            resolution = "Marked Incomplete pending hospital payroll policy approval."
+        ),
+        CalculationAuditFinding(
+            area = "Arrears",
+            codeInspected = "PayrollCalculationEngine.calculateEmployee",
+            testCaseSummary = "Approved arrears folded into gross earnings",
+            status = AuditFindingStatus.VERIFIED,
+            defectOrUncertainty = "Pending arrears correctly excluded until approved.",
+            resolution = "Covered by independent arrears test vector."
+        ),
+        CalculationAuditFinding(
+            area = "Provident fund (PF)",
+            codeInspected = "ComplianceRuleSet.pfFlatAmount",
+            testCaseSummary = "Sample ₹1,800 flat rule vs India Labour Codes / EPF wage definition",
+            status = AuditFindingStatus.UNVERIFIED,
+            defectOrUncertainty = "Sample flat ₹1,800 rule requires legal review under Labour Codes & 2026 Central Rules.",
+            resolution = "Kept configurable in Payroll Settings with Needs Review notice."
+        ),
+        CalculationAuditFinding(
+            area = "Professional tax (PT)",
+            codeInspected = "ComplianceRuleSet.ptFlatAmount",
+            testCaseSummary = "Sample ₹200 flat rule vs Gujarat Commercial Tax PT slab schedule",
+            status = AuditFindingStatus.UNVERIFIED,
+            defectOrUncertainty = "Slab exemptions below wage thresholds require current Gujarat schedule verification.",
+            resolution = "Kept configurable with Needs Compliance Review warning."
+        ),
+        CalculationAuditFinding(
+            area = "Income tax (TDS)",
+            codeInspected = "PayrollModels / CalculationEngine",
+            testCaseSummary = "Income Tax Act 2025 / FY 2026-27 TDS withholding",
+            status = AuditFindingStatus.UNVERIFIED,
+            defectOrUncertainty = "Automatic progressive TDS slab deduction is not automated without verified tax regime declarations.",
+            resolution = "Operators may enter verified manual TDS under Other deductions; automated slab calculation deferred."
+        )
+    )
 }

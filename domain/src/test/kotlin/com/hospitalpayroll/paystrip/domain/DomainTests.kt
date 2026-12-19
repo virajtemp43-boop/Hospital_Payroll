@@ -6,7 +6,6 @@ import com.hospitalpayroll.paystrip.domain.engine.PayrollLifecycleStateMachine
 import com.hospitalpayroll.paystrip.domain.engine.TabularRowInput
 import com.hospitalpayroll.paystrip.domain.engine.TransitionOutcome
 import com.hospitalpayroll.paystrip.domain.engine.ValidationResult
-import com.hospitalpayroll.paystrip.domain.model.AttendanceDayState
 import com.hospitalpayroll.paystrip.domain.model.EmployeeReadiness
 import com.hospitalpayroll.paystrip.domain.model.ImportRowVerdict
 import com.hospitalpayroll.paystrip.domain.model.PayrollRunState
@@ -22,6 +21,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.math.BigDecimal
 import java.time.LocalDate
+import java.time.YearMonth
 
 class DomainTests {
 
@@ -222,22 +222,52 @@ class DomainTests {
     }
 
     @Test
-    fun `archived employees are excluded from active run calculation and attendance states distinguish missing from absent`() {
-        val withArchived = CityCareSeedData.employees.map {
-            if (it.employeeId == "HSP-1002") it.copy(archived = true, archiveReason = "Resigned") else it
-        }
-        val summary = PayrollCalculationEngine.calculateRun(
-            period = CityCareSeedData.decemberPeriod,
-            run = CityCareSeedData.decemberRun,
-            employees = withArchived,
-            inputsByEmployeeId = CityCareSeedData.decemberInputs.associateBy { it.employeeId },
-            approvedArrearsByEmployeeId = emptyMap(),
-            rules = CityCareSeedData.defaultRules
+    fun `payroll settings validation enforces cutoff range and non-negative rates`() {
+        val valid = InputValidationEngine.validatePayrollSettings(
+            cutoffDayRaw = "26",
+            pfFlatRaw = "2000",
+            ptFlatRaw = "250",
+            overtimeRateRaw = "350",
+            unpaidLeaveRateRaw = "1500"
         )
-        assertEquals(47, summary.totalStaffCount)
-        assertTrue(summary.employeeResults.none { it.employee.employeeId == "HSP-1002" })
-        assertTrue(AttendanceDayState.NOT_RECORDED != AttendanceDayState.ABSENT)
-        assertEquals("?", AttendanceDayState.NOT_RECORDED.code)
-        assertEquals("✕", AttendanceDayState.ABSENT.code)
+        assertTrue(valid is InputValidationEngine.PayrollSettingsValidation.Valid)
+        val parsed = (valid as InputValidationEngine.PayrollSettingsValidation.Valid).values
+        assertEquals(26, parsed.cutoffDay)
+        assertEquals(MoneyFormatter.ofRupees(2000), parsed.pfFlatAmount)
+        assertEquals(MoneyFormatter.ofRupees(350), parsed.overtimeHourlyRate)
+
+        val badCutoffZero = InputValidationEngine.validatePayrollSettings("0", "1800", "200", "300", "1450")
+        val badCutoffFeb = InputValidationEngine.validatePayrollSettings("29", "1800", "200", "300", "1450")
+        val negativePf = InputValidationEngine.validatePayrollSettings("25", "-100", "200", "300", "1450")
+        assertTrue(badCutoffZero is InputValidationEngine.PayrollSettingsValidation.Invalid)
+        assertTrue(badCutoffFeb is InputValidationEngine.PayrollSettingsValidation.Invalid)
+        assertTrue(negativePf is InputValidationEngine.PayrollSettingsValidation.Invalid)
+    }
+
+    @Test
+    fun `dynamic period creation handles 28 29 30 31 days and prevents duplicates`() {
+        val existing = listOf(CityCareSeedData.novemberPeriod, CityCareSeedData.decemberPeriod)
+        assertEquals(YearMonth.of(2027, 1), InputValidationEngine.suggestNextPeriodYearMonth(existing))
+
+        val feb2027 = InputValidationEngine.buildDynamicPayPeriod(2027, 2, 25)
+        assertEquals("2027-02", feb2027.periodId)
+        assertEquals("February 2027", feb2027.label)
+        assertEquals(28, feb2027.totalDays)
+        assertEquals(LocalDate.of(2027, 2, 28), feb2027.endDate)
+
+        val feb2028Leap = InputValidationEngine.buildDynamicPayPeriod(2028, 2, 25)
+        assertEquals(29, feb2028Leap.totalDays)
+        assertEquals(LocalDate.of(2028, 2, 29), feb2028Leap.endDate)
+
+        val apr2027 = InputValidationEngine.buildDynamicPayPeriod(2027, 4, 25)
+        assertEquals(30, apr2027.totalDays)
+
+        val mar2027 = InputValidationEngine.buildDynamicPayPeriod(2027, 3, 25)
+        assertEquals(31, mar2027.totalDays)
+
+        val dupCheck = InputValidationEngine.validateNewPayPeriod(2026, 12, existing)
+        assertTrue(dupCheck is ValidationResult.Invalid)
+        val okCheck = InputValidationEngine.validateNewPayPeriod(2027, 2, existing)
+        assertTrue(okCheck is ValidationResult.Valid)
     }
 }

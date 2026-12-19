@@ -3,16 +3,20 @@ package com.hospitalpayroll.paystrip.data.db
 import android.content.Context
 import com.hospitalpayroll.paystrip.data.security.KeystoreCryptoHelper
 import com.hospitalpayroll.paystrip.data.security.PasswordHasher
+import com.hospitalpayroll.paystrip.domain.model.*
 import com.hospitalpayroll.paystrip.domain.seed.CityCareSeedData
 import io.realm.kotlin.Realm
 import io.realm.kotlin.RealmConfiguration
 import io.realm.kotlin.UpdatePolicy
 import io.realm.kotlin.ext.query
+import io.realm.kotlin.migration.AutomaticSchemaMigration
+import java.time.DayOfWeek
+import java.time.LocalDate
 
 /**
- * MongoDB Realm offline NoSQL database manager.
- * Stores all payroll collections in an AES-encrypted local Realm file
- * whose 64-byte key is protected by Android Keystore.
+ * MongoDB Realm offline NoSQL database manager (Schema v2).
+ * Preserves all Phase 1 user data across schema migrations using Realm AutomaticSchemaMigration
+ * and backfills Phase 2 collections (departments, attendance calendar, recognition, export history).
  */
 object PayStripRealmDb {
 
@@ -26,10 +30,17 @@ object PayStripRealmDb {
                 val config = RealmConfiguration.Builder(
                     schema = setOf(
                         EmployeeRealm::class,
+                        DepartmentRealm::class,
+                        DesignationRealm::class,
+                        EmploymentCategoryRealm::class,
                         SalaryRevisionRealm::class,
                         PayPeriodRealm::class,
                         PayrollRunRealm::class,
                         PayrollInputRealm::class,
+                        AttendanceDayRealm::class,
+                        AttendanceCorrectionRealm::class,
+                        RecognitionRealm::class,
+                        ExportJobRealm::class,
                         ImportBatchRealm::class,
                         PayslipRealm::class,
                         ArrearsRealm::class,
@@ -38,18 +49,26 @@ object PayStripRealmDb {
                         AuditEventRealm::class,
                         NoticeRealm::class,
                         ComplianceRuleRealm::class,
-                        AppPreferencesRealm::class,
-                        AttendanceDayRealm::class,
-                        AttendanceCorrectionRealm::class,
-                        EmployeeReviewRealm::class,
-                        DepartmentMetaRealm::class,
-                        ExportHistoryRealm::class,
-                        RecognitionRealm::class
+                        AppPreferencesRealm::class
                     )
                 )
                     .name("pay_strip_mongodb.realm")
                     .schemaVersion(2)
-                    .deleteRealmIfMigrationNeeded()
+                    .migration(AutomaticSchemaMigration { ctx ->
+                        ctx.enumerate("UserAccountRealm") { oldObj, newObj ->
+                            val oldRole = runCatching {
+                                oldObj.getValue("roleName", String::class)
+                            }.getOrElse {
+                                runCatching { oldObj.getNullableValue("roleName", String::class) }.getOrNull()
+                            }?.takeIf { it.isNotBlank() } ?: UserRole.EMPLOYEE.name
+                            newObj?.set("rolesCsv", oldRole)
+                            newObj?.set("activeRoleName", oldRole)
+                        }
+                        ctx.enumerate("ComplianceRuleRealm") { _, newObj ->
+                            newObj?.set("recognitionEnabled", true)
+                            newObj?.set("recognitionRankingsEnabled", false)
+                        }
+                    })
                     .encryptionKey(encKey)
                     .build()
                 Realm.open(config).also { INSTANCE = it }
@@ -105,14 +124,25 @@ object PayStripRealmDb {
                 }
                 CityCareSeedData.initialUsers().forEach { u ->
                     val salt = PasswordHasher.generateSalt()
-                    // Real PBKDF2-HMAC-SHA256 password hash (default seeded password: "Pass@1234")
                     val hash = PasswordHasher.hashPassword("Pass@1234", salt)
+                    val longSampleDesc = if (u.staffId == "HSP-1014") {
+                        "Meera's Samsung Galaxy A54 5G (SM-A546E/DS) shared with Ward B night-shift nursing station tablet group 3, Floor 2 East Wing, registered 14 Nov 2026"
+                    } else {
+                        "${if (u.role == UserRole.OPERATOR) deviceLabel else u.deviceLabel} — City Care Hospital Verified Payroll Terminal"
+                    }
                     copyToRealm(UserAccountRealm().apply {
                         userId = u.userId
                         staffId = u.staffId
                         fullName = u.fullName
                         roleName = u.role.name
-                        this.deviceLabel = if (u.role == com.hospitalpayroll.paystrip.domain.model.UserRole.OPERATOR) deviceLabel else u.deviceLabel
+                        rolesCsv = u.role.name
+                        activeRoleName = u.role.name
+                        this.deviceLabel = if (u.role == UserRole.OPERATOR) deviceLabel else u.deviceLabel
+                        devicesEncoded = listOf(
+                            "DEV-${u.staffId.takeLast(4)}|${this.deviceLabel}|$longSampleDesc|Active now|true",
+                            "DEV-21C9|Pixel 7|Pixel 7 (Hospital Backup Desk)|2 days ago|false",
+                            "DEV-B004|Unnamed device|No custom name was set on registration|12 days ago|false"
+                        ).joinToString(";;")
                         sessionRevoked = u.sessionRevoked
                         email = u.email
                         phone = u.phone
@@ -141,13 +171,18 @@ object PayStripRealmDb {
                         id = n.id
                         title = n.title
                         subtitle = n.subtitle
+                        body = n.subtitle
                         statusTag = n.statusTag
                         isActionNeeded = n.isActionNeeded
                         isRead = n.isRead
                         targetRoute = n.targetRoute
-                        priorityName = n.priority.name
-                        requiresAck = n.requiresAck
-                        acknowledged = n.acknowledged
+                        priorityName = if (n.statusTag == "Blocked") NoticePriority.URGENT.name else NoticePriority.IMPORTANT.name
+                        audienceTarget = "All employees"
+                        publishDateIso = "2026-12-16"
+                        expiresDateIso = "2027-01-05"
+                        requiresAck = n.statusTag == "Blocked"
+                        acknowledgedByCsv = ""
+                        createdBy = "System"
                     }, UpdatePolicy.ALL)
                 }
                 copyToRealm(ComplianceRuleRealm.fromDomain(CityCareSeedData.defaultRules), UpdatePolicy.ALL)
@@ -155,207 +190,348 @@ object PayStripRealmDb {
             }
         }
 
-        // Seed Page 2 collections idempotently
-        if (realm.query<DepartmentMetaRealm>().count().find() == 0L) {
-            seedPage2Collections(realm)
-        }
-        if (realm.query<AttendanceDayRealm>("periodId == $0", "2026-10").count().find() == 0L) {
-            seedOctoberAttendance(realm)
-        }
-        if (realm.query<EmployeeReviewRealm>("runId == $0", CityCareSeedData.decemberRun.runId).count().find() == 0L) {
-            seedDecemberReviews(realm)
-        }
+        backfillPhase2CollectionsIfNeeded(realm)
     }
 
-    private suspend fun seedOctoberAttendance(realm: Realm) {
+    private suspend fun backfillPhase2CollectionsIfNeeded(realm: Realm) {
+        val deptCount = realm.query<DepartmentRealm>().count().find()
+        val calCount = realm.query<AttendanceDayRealm>().count().find()
+        val recCount = realm.query<RecognitionRealm>().count().find()
+        val expCount = realm.query<ExportJobRealm>().count().find()
+        val hasDevTrivedi = realm.query<UserAccountRealm>("staffId == $0", "HSP-1027").count().find() > 0L
+
+        if (deptCount > 0L && calCount > 0L && recCount > 0L && expCount > 0L && hasDevTrivedi) return
+
+        val employees = realm.query<EmployeeRealm>().find()
+        val decInputs = realm.query<PayrollInputRealm>("periodId == $0", "2026-12").find().associateBy { it.employeeId }
+
         realm.write {
-            CityCareSeedData.employees.take(12).forEach { emp ->
-                for (day in 1..31) {
-                    val date = java.time.LocalDate.of(2026, 10, day)
-                    val dow = date.dayOfWeek.value
-                    val state = when {
-                        dow == 7 -> com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.WEEKLY_OFF
-                        day == 2 -> com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.PUBLIC_HOLIDAY
-                        day == 14 && emp.employeeId == "HSP-1014" -> com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.PAID_LEAVE
-                        day == 27 && emp.employeeId == "HSP-1014" -> com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.ABSENT
-                        else -> com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.PRESENT
-                    }
-                    copyToRealm(AttendanceDayRealm().apply {
-                        id = "${emp.employeeId}_2026-10-${day.toString().padStart(2, '0')}"
-                        employeeId = emp.employeeId
-                        dateIso = date.toString()
-                        periodId = "2026-10"
-                        stateName = state.name
-                        sourceLabel = if (state == com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.WEEKLY_OFF || state == com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.PUBLIC_HOLIDAY) "Roster rule" else "Payroll import"
-                        verificationLabel = "Verified for October run"
+            if (deptCount == 0L) {
+                listOf(
+                    Triple("NUR", "Nursing", 0xFF0B7A75),
+                    Triple("LAB", "Laboratory", 0xFF6A4C93),
+                    Triple("PHA", "Pharmacy", 0xFF2E7D32),
+                    Triple("ADM", "Administration", 0xFFB4600A),
+                    Triple("DOC", "Doctors", 0xFF1565C0),
+                    Triple("SUP", "Support", 0xFF535E77)
+                ).forEach { (code, name, accent) ->
+                    copyToRealm(DepartmentRealm().apply {
+                        id = "DEPT-$code"
+                        this.code = code
+                        this.name = name
+                        description = if (code == "SUP") "Support & ward assistance" else "$name payroll department"
+                        active = code != "SUP"
+                        accentHex = accent
+                        bgHex = when (code) {
+                            "NUR" -> 0xFFCDEBE7
+                            "LAB" -> 0xFFE4DAF3
+                            "PHA" -> 0xFFD7EDD3
+                            "ADM" -> 0xFFFBE5C8
+                            else -> 0xFFE1EDF9
+                        }
+                    }, UpdatePolicy.ALL)
+                }
+
+                listOf(
+                    "DES-NUR" to ("Staff nurse" to "NUR"),
+                    "DES-SNU" to ("Senior nurse" to "NUR"),
+                    "DES-LAB" to ("Lab technician" to "LAB"),
+                    "DES-PHA" to ("Pharmacist" to "PHA"),
+                    "DES-ADM" to ("Accounts assistant" to "ADM")
+                ).forEach { (id, pair) ->
+                    copyToRealm(DesignationRealm().apply {
+                        this.id = id
+                        this.name = pair.first
+                        this.departmentCode = pair.second
+                        this.active = true
+                    }, UpdatePolicy.ALL)
+                }
+
+                listOf("Permanent", "Contract", "Part-time", "Visiting, per shift").forEachIndexed { idx, name ->
+                    copyToRealm(EmploymentCategoryRealm().apply {
+                        id = "CAT-0${idx + 1}"
+                        this.name = name
+                        this.active = true
                     }, UpdatePolicy.ALL)
                 }
             }
-        }
-    }
 
-    private suspend fun seedDecemberReviews(realm: Realm) {
-        realm.write {
-            val readyEmps = CityCareSeedData.employees.filter { emp ->
-                val inp = CityCareSeedData.decemberInputs.firstOrNull { it.employeeId == emp.employeeId }
-                emp.hasBankAccount && !emp.hasMissingEffectiveDateRevision && inp != null && (inp.payableDays ?: 0) <= 31
-            }
-            readyEmps.take(12).forEach { emp ->
-                copyToRealm(EmployeeReviewRealm().apply {
-                    id = "${CityCareSeedData.decemberRun.runId}_${emp.employeeId}"
-                    runId = CityCareSeedData.decemberRun.runId
-                    employeeId = emp.employeeId
-                    statusName = com.hospitalpayroll.paystrip.domain.model.EmployeeReviewStatus.REVIEWED.name
-                    reviewerName = "Kiran Mehta"
-                    comment = "Inputs reconciled with December draft"
-                    updatedAtLabel = "16 Dec, 15:20"
-                }, UpdatePolicy.ALL)
-            }
-        }
-    }
-
-    private suspend fun seedPage2Collections(realm: Realm) {
-        realm.write {
-            val deptSeeds = listOf(
-                Triple("NURS", "Nursing", "Inpatient wards, ICU, and OT nursing care"),
-                Triple("LAB", "Laboratory", "Clinical pathology and diagnostic lab staff"),
-                Triple("PHARM", "Pharmacy", "Hospital dispensary and clinical pharmacy"),
-                Triple("ADMIN", "Administration", "Payroll, finance, and hospital operations"),
-                Triple("DOC", "Doctors", "Medical officers added for future periods")
-            )
-            deptSeeds.forEach { (c, n, d) ->
-                copyToRealm(DepartmentMetaRealm().apply {
-                    code = "DEPT-$c"
-                    name = n
-                    kind = "DEPARTMENT"
-                    description = d
-                    active = true
-                }, UpdatePolicy.ALL)
-            }
-            val desigSeeds = listOf(
-                Triple("DES-NUR", "Staff nurse", "Nursing"),
-                Triple("DES-LAB", "Lab technician", "Laboratory"),
-                Triple("DES-PHM", "Pharmacist", "Pharmacy"),
-                Triple("DES-ACC", "Accounts assistant", "Administration")
-            )
-            desigSeeds.forEach { (c, n, p) ->
-                copyToRealm(DepartmentMetaRealm().apply {
-                    code = c
-                    name = n
-                    kind = "DESIGNATION"
-                    parentDepartment = p
-                    active = true
-                }, UpdatePolicy.ALL)
-            }
-            val catSeeds = listOf("Permanent", "Contract", "Part-time", "Daily-wage")
-            catSeeds.forEachIndexed { i, n ->
-                copyToRealm(DepartmentMetaRealm().apply {
-                    code = "CAT-${i + 1}"
-                    name = n
-                    kind = "CATEGORY"
-                    active = true
-                }, UpdatePolicy.ALL)
+            if (!hasDevTrivedi) {
+                val emp = employees.firstOrNull { it.employeeId == "HSP-1027" }
+                if (emp != null) {
+                    val salt = PasswordHasher.generateSalt()
+                    val hash = PasswordHasher.hashPassword("Pass@1234", salt)
+                    copyToRealm(UserAccountRealm().apply {
+                        userId = "USR-DUAL-01"
+                        staffId = emp.employeeId
+                        fullName = emp.fullName
+                        roleName = UserRole.OPERATOR.name
+                        rolesCsv = "${UserRole.OPERATOR.name},${UserRole.APPROVER.name}"
+                        activeRoleName = UserRole.OPERATOR.name
+                        deviceLabel = "Pixel 7"
+                        devicesEncoded = "DEV-1027|Pixel 7|Dev Trivedi's Pixel 7 (Hospital Pharmacy Workstation)|Active now|true"
+                        sessionRevoked = false
+                        email = emp.email
+                        phone = emp.phone
+                        passwordSalt = salt
+                        passwordHash = hash
+                    }, UpdatePolicy.ALL)
+                }
             }
 
-            // Seed November 2026 & December 1-15 attendance calendar days for employees (Meera + others)
-            CityCareSeedData.employees.take(12).forEach { emp ->
-                for (day in 1..30) {
-                    val date = java.time.LocalDate.of(2026, 11, day)
-                    val dow = date.dayOfWeek.value // 1..7
-                    val state = when {
-                        dow == 7 -> com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.WEEKLY_OFF
-                        day == 1 && emp.employeeId == "HSP-1014" -> com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.PUBLIC_HOLIDAY
-                        day == 18 && emp.employeeId == "HSP-1014" -> com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.PAID_LEAVE
-                        day == 24 && emp.employeeId == "HSP-1014" -> com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.UNPAID_LEAVE
-                        day == 27 && emp.employeeId == "HSP-1014" -> com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.ABSENT
-                        else -> com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.PRESENT
+            // Ensure every employee has readable DepartmentCode/JoinedIso & generate authentic AttendanceDay records
+            if (calCount == 0L) {
+                // Seed October, November, and December 1..15 (leaving Dec 3, Dec 4, and >15 strictly NOT_RECORDED!)
+                val periods = listOf(
+                    Triple("2026-10", LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31)),
+                    Triple("2026-11", LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30)),
+                    Triple("2026-12", LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31))
+                )
+                employees.forEach { emp ->
+                    val decInp = decInputs[emp.employeeId]
+                    periods.forEach { (pid, start, end) ->
+                        var day = start
+                        while (!day.isAfter(end)) {
+                            val state: AttendanceDayState
+                            val srcMethod: InputSourceMethod?
+                            val srcRef: String
+                            val verified: Boolean
+                            when {
+                                day.dayOfWeek == DayOfWeek.SUNDAY -> {
+                                    state = AttendanceDayState.WEEKLY_OFF
+                                    srcMethod = null
+                                    srcRef = "Calendar rule"
+                                    verified = true
+                                }
+                                (pid == "2026-10" && day.dayOfMonth == 2) || (pid == "2026-11" && day.dayOfMonth == 9) -> {
+                                    state = AttendanceDayState.PUBLIC_HOLIDAY
+                                    srcMethod = null
+                                    srcRef = "Holiday list set by Admin"
+                                    verified = true
+                                }
+                                pid == "2026-12" && (day.dayOfMonth == 3 || day.dayOfMonth == 4 || day.dayOfMonth > 15) -> {
+                                    state = AttendanceDayState.NOT_RECORDED
+                                    srcMethod = null
+                                    srcRef = "No record yet"
+                                    verified = false
+                                }
+                                pid == "2026-12" && (decInp == null || decInp.payableDays == null) -> {
+                                    state = AttendanceDayState.NOT_RECORDED
+                                    srcMethod = null
+                                    srcRef = "Pending payroll input"
+                                    verified = false
+                                }
+                                pid == "2026-11" && emp.employeeId == "HSP-1014" && day.dayOfMonth == 18 -> {
+                                    state = AttendanceDayState.UNPAID_LEAVE
+                                    srcMethod = InputSourceMethod.IMPORT
+                                    srcRef = "IMP-2026-11-002"
+                                    verified = true
+                                }
+                                pid == "2026-11" && emp.employeeId == "HSP-1014" && day.dayOfMonth == 24 -> {
+                                    state = AttendanceDayState.PAID_LEAVE
+                                    srcMethod = InputSourceMethod.IMPORT
+                                    srcRef = "IMP-2026-11-002"
+                                    verified = true
+                                }
+                                pid == "2026-12" && emp.employeeId == "HSP-1014" && day.dayOfMonth == 10 -> {
+                                    state = AttendanceDayState.PAID_LEAVE
+                                    srcMethod = InputSourceMethod.BUILT_IN_INPUT
+                                    srcRef = "Built-in attendance input"
+                                    verified = true
+                                }
+                                pid == "2026-12" && (decInp?.unpaidLeaveDays ?: 0) > 0 && day.dayOfMonth == 12 -> {
+                                    state = AttendanceDayState.UNPAID_LEAVE
+                                    srcMethod = runCatching { InputSourceMethod.valueOf(decInp!!.sourceMethodName) }.getOrDefault(InputSourceMethod.IMPORT)
+                                    srcRef = decInp?.sourceRef ?: "IMP-2026-12-004"
+                                    verified = true
+                                }
+                                else -> {
+                                    state = AttendanceDayState.PRESENT
+                                    srcMethod = when (pid) {
+                                        "2026-10" -> InputSourceMethod.MANUAL
+                                        "2026-11" -> InputSourceMethod.IMPORT
+                                        else -> runCatching { InputSourceMethod.valueOf(decInp?.sourceMethodName ?: "") }.getOrDefault(InputSourceMethod.IMPORT)
+                                    }
+                                    srcRef = when (pid) {
+                                        "2026-10" -> "Manual entry by Asha Desai"
+                                        "2026-11" -> "IMP-2026-11-002"
+                                        else -> decInp?.sourceRef ?: "Built-in attendance input"
+                                    }
+                                    verified = true
+                                }
+                            }
+                            copyToRealm(AttendanceDayRealm().apply {
+                                id = "${emp.employeeId}|$day"
+                                employeeId = emp.employeeId
+                                periodId = pid
+                                workDateIso = day.toString()
+                                stateName = state.name
+                                sourceMethodName = srcMethod?.name
+                                sourceRef = srcRef
+                                this.verified = verified
+                                updatedBy = "Asha Desai"
+                                updatedAtLabel = if (verified) "Verified by payroll" else "Needs verification"
+                            }, UpdatePolicy.ALL)
+                            day = day.plusDays(1)
+                        }
                     }
-                    copyToRealm(AttendanceDayRealm().apply {
-                        id = "${emp.employeeId}_2026-11-${day.toString().padStart(2, '0')}"
-                        employeeId = emp.employeeId
-                        dateIso = date.toString()
+                }
+
+                // Sample correction requests for Meera Shah (HSP-1014)
+                listOf(
+                    AttendanceCorrectionRealm().apply {
+                        id = "COR-003"
+                        employeeId = "HSP-1014"
+                        employeeName = "Meera Shah"
                         periodId = "2026-11"
-                        stateName = state.name
-                        sourceLabel = if (state == com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.WEEKLY_OFF || state == com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.PUBLIC_HOLIDAY) "Roster rule" else "Payroll import"
-                        verificationLabel = "Verified for November run"
-                    }, UpdatePolicy.ALL)
-                }
-                for (day in 1..15) {
-                    val date = java.time.LocalDate.of(2026, 12, day)
-                    val dow = date.dayOfWeek.value
-                    val state = when {
-                        dow == 7 -> com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.WEEKLY_OFF
-                        day >= 14 -> com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.NOT_RECORDED
-                        day == 10 && emp.employeeId == "HSP-1014" -> com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.PAID_LEAVE
-                        else -> com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.PRESENT
+                        workDateIso = "2026-11-18"
+                        currentStateName = AttendanceDayState.UNPAID_LEAVE.name
+                        requestedStateName = AttendanceDayState.PAID_LEAVE.name
+                        reason = "Leave approved by supervisor"
+                        statusName = AttendanceCorrectionStatus.UNDER_REVIEW.name
+                        createdAtLabel = "15 Dec 2026"
+                    },
+                    AttendanceCorrectionRealm().apply {
+                        id = "COR-002"
+                        employeeId = "HSP-1014"
+                        employeeName = "Meera Shah"
+                        periodId = "2026-10"
+                        workDateIso = "2026-10-03"
+                        currentStateName = AttendanceDayState.UNPAID_LEAVE.name
+                        requestedStateName = AttendanceDayState.PRESENT.name
+                        reason = "Entered the wrong day"
+                        statusName = AttendanceCorrectionStatus.ACCEPTED.name
+                        reviewerName = "Asha Desai"
+                        reviewerNote = "Verified ward log"
+                        createdAtLabel = "24 Oct 2026"
+                    },
+                    AttendanceCorrectionRealm().apply {
+                        id = "COR-001"
+                        employeeId = "HSP-1014"
+                        employeeName = "Meera Shah"
+                        periodId = "2026-10"
+                        workDateIso = "2026-10-27"
+                        currentStateName = AttendanceDayState.ABSENT.name
+                        requestedStateName = AttendanceDayState.PRESENT.name
+                        reason = "Worked evening shift"
+                        statusName = AttendanceCorrectionStatus.REJECTED.name
+                        reviewerName = "Asha Desai"
+                        reviewerNote = "Reviewer: no approval on record"
+                        createdAtLabel = "29 Oct 2026"
                     }
-                    copyToRealm(AttendanceDayRealm().apply {
-                        id = "${emp.employeeId}_2026-12-${day.toString().padStart(2, '0')}"
-                        employeeId = emp.employeeId
-                        dateIso = date.toString()
-                        periodId = "2026-12"
-                        stateName = state.name
-                        sourceLabel = if (state == com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.NOT_RECORDED) "Awaiting ward sheet" else "December draft sheet"
-                        verificationLabel = if (state == com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.NOT_RECORDED) "Not yet recorded" else "Draft input"
-                    }, UpdatePolicy.ALL)
-                }
+                ).forEach { copyToRealm(it, UpdatePolicy.ALL) }
             }
 
-            // Seed Meera's attendance correction requests from Page 2
-            listOf(
-                Triple("COR-1", "2026-11-18" to "18 Nov: to Paid leave", "Leave approved by supervisor" to com.hospitalpayroll.paystrip.domain.model.CorrectionRequestStatus.UNDER_REVIEW),
-                Triple("COR-2", "2026-10-03" to "3 Oct: to Present", "Entered the wrong day" to com.hospitalpayroll.paystrip.domain.model.CorrectionRequestStatus.ACCEPTED),
-                Triple("COR-3", "2026-10-27" to "27 Oct: to Present", "Reviewer: no approval on record" to com.hospitalpayroll.paystrip.domain.model.CorrectionRequestStatus.REJECTED)
-            ).forEach { (idVal, datePair, meta) ->
-                copyToRealm(AttendanceCorrectionRealm().apply {
-                    id = idVal
-                    employeeId = "HSP-1014"
-                    employeeName = "Meera Shah"
-                    dateIso = datePair.first
-                    dateLabel = datePair.second
-                    requestedStateName = if (idVal == "COR-1") com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.PAID_LEAVE.name else com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.PRESENT.name
-                    reason = meta.first
-                    statusName = meta.second.name
-                    reviewerNote = if (meta.second == com.hospitalpayroll.paystrip.domain.model.CorrectionRequestStatus.REJECTED) "No supervisor approval on record" else null
-                }, UpdatePolicy.ALL)
+            if (recCount == 0L) {
+                listOf(
+                    RecognitionRealm().apply {
+                        id = "REC-01"
+                        recipientEmployeeId = "HSP-1014"
+                        recipientName = "Meera Shah"
+                        departmentName = "Nursing"
+                        category = "Teamwork"
+                        citation = "Covered a colleague's shift at short notice"
+                        quarterLabel = "October to December 2026"
+                        nominatedBy = "Ward B supervisor"
+                        approvedBy = "Priya Nair"
+                        dateLabel = "12 Nov"
+                    },
+                    RecognitionRealm().apply {
+                        id = "REC-02"
+                        recipientEmployeeId = "HSP-1014"
+                        recipientName = "Meera Shah"
+                        departmentName = "Nursing"
+                        category = "Mentoring"
+                        citation = "Helped a new colleague settle in"
+                        quarterLabel = "October to December 2026"
+                        nominatedBy = "Ward B supervisor"
+                        approvedBy = "Priya Nair"
+                        dateLabel = "2 Oct"
+                    },
+                    RecognitionRealm().apply {
+                        id = "REC-03"
+                        recipientEmployeeId = "HSP-1043"
+                        recipientName = "Nisha Pandya"
+                        departmentName = "Pharmacy"
+                        category = "Improvement"
+                        citation = "Suggested a faster handover checklist"
+                        quarterLabel = "October to December 2026"
+                        nominatedBy = "Pharmacy Lead"
+                        approvedBy = "Priya Nair"
+                        dateLabel = "21 Nov"
+                    },
+                    RecognitionRealm().apply {
+                        id = "REC-04"
+                        recipientEmployeeId = "HSP-1003"
+                        recipientName = "Dev Desai"
+                        departmentName = "Pharmacy"
+                        category = "Reliability"
+                        citation = "Reconciled month-end figures early"
+                        quarterLabel = "October to December 2026"
+                        nominatedBy = "Finance Lead"
+                        approvedBy = "Priya Nair"
+                        dateLabel = "28 Nov"
+                    },
+                    RecognitionRealm().apply {
+                        id = "REC-05"
+                        recipientEmployeeId = "HSP-1024"
+                        recipientName = "Tara Mehta"
+                        departmentName = "Administration"
+                        category = "Mentoring"
+                        citation = "Welcomed and trained two new joiners"
+                        quarterLabel = "October to December 2026"
+                        nominatedBy = "Admin Lead"
+                        approvedBy = "Priya Nair"
+                        dateLabel = "6 Oct"
+                    }
+                ).forEach { copyToRealm(it, UpdatePolicy.ALL) }
             }
 
-            // Approver review rows are seeded via seedDecemberReviews(realm) using CityCareSeedData.decemberRun.runId
-
-            // Seed Export history from Page 2
-            listOf(
-                Triple("EXP-001", "December draft payroll register", "CSV" to 41),
-                Triple("EXP-002", "November bank advice summary", "PDF" to 48),
-                Triple("EXP-003", "Employee directory (masked)", "CSV" to 48)
-            ).forEachIndexed { idx, (idVal, title, fmtCnt) ->
-                copyToRealm(ExportHistoryRealm().apply {
-                    id = idVal
-                    reportTitle = title
-                    format = fmtCnt.first
-                    recordCount = fmtCnt.second
-                    createdBy = if (idx == 1) "Kiran Mehta" else "Asha Desai"
-                    timestampLabel = if (idx == 0) "16 Dec, 16:05" else if (idx == 1) "30 Nov, 14:10" else "15 Dec, 11:30"
-                    resultStatus = "Shared"
-                }, UpdatePolicy.ALL)
-            }
-
-            // Seed Recognition notes (strictly decoupled from pay)
-            listOf(
-                Triple("REC-1", "HSP-1014" to "Meera Shah", "Teamwork" to "Covered a colleague’s shift at short notice"),
-                Triple("REC-2", "HSP-1014" to "Meera Shah", "Mentoring" to "Helped a new colleague settle in"),
-                Triple("REC-3", "HSP-1002" to "Neha Pandya", "Improvement" to "Suggested a faster handover checklist"),
-                Triple("REC-4", "HSP-1008" to "Dev Desai", "Reliability" to "Reconciled month-end figures early")
-            ).forEachIndexed { idx, (idVal, empPair, catNote) ->
-                copyToRealm(RecognitionRealm().apply {
-                    id = idVal
-                    employeeId = empPair.first
-                    employeeName = empPair.second
-                    category = catNote.first
-                    note = catNote.second
-                    approvedBy = if (idx < 2) "Ward B supervisor" else "Admin approved"
-                    dateLabel = if (idx == 0) "12 Nov" else if (idx == 1) "2 Oct" else if (idx == 2) "21 Nov" else "28 Nov"
-                    periodLabel = "October to December 2026"
-                }, UpdatePolicy.ALL)
+            if (expCount == 0L) {
+                listOf(
+                    ExportJobRealm().apply {
+                        id = "EXP-005"
+                        sortOrder = 5L
+                        title = "Payroll register, November 2026"
+                        datasetType = ExportDatasetType.PAYROLL_REGISTER.displayName
+                        format = "XLSX"
+                        periodLabel = "November 2026"
+                        recordCount = 48
+                        createdBy = "Asha Desai"
+                        timestampLabel = "15 Dec, 16:20"
+                        filterSummary = "All departments • Active"
+                        status = "Completed"
+                        retentionNote = "Removed from this phone after 7 days"
+                    },
+                    ExportJobRealm().apply {
+                        id = "EXP-004"
+                        sortOrder = 4L
+                        title = "Employee directory with attendance"
+                        datasetType = ExportDatasetType.EMPLOYEE_DIRECTORY.displayName
+                        format = "CSV"
+                        periodLabel = "November 2026"
+                        recordCount = 48
+                        createdBy = "Priya Nair"
+                        timestampLabel = "14 Dec, 10:05"
+                        filterSummary = "Include attendance: Summary totals"
+                        status = "Completed"
+                        retentionNote = "Removed from this phone after 7 days"
+                    },
+                    ExportJobRealm().apply {
+                        id = "EXP-003"
+                        sortOrder = 3L
+                        title = "Payslip bundle, November 2026"
+                        datasetType = ExportDatasetType.PAYSLIP_BUNDLE.displayName
+                        format = "PDF"
+                        periodLabel = "November 2026"
+                        recordCount = 48
+                        createdBy = "Asha Desai"
+                        timestampLabel = "1 Dec, 09:12"
+                        filterSummary = "Finalized payslips"
+                        status = "Completed"
+                        retentionNote = "Removed from this phone after 7 days"
+                    }
+                ).forEach { copyToRealm(it, UpdatePolicy.ALL) }
             }
         }
     }

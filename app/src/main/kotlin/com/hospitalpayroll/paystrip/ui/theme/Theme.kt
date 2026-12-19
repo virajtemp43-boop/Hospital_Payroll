@@ -1,6 +1,8 @@
 package com.hospitalpayroll.paystrip.ui.theme
 
+import android.content.res.Resources
 import android.provider.Settings
+import androidx.annotation.StringRes
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -107,6 +109,20 @@ val DarkPayStripColors = PayStripColors(
 
 val LocalPayStripColors = staticCompositionLocalOf { LightPayStripColors }
 val LocalReducedMotion = staticCompositionLocalOf { false }
+val LocalAppResources = staticCompositionLocalOf<Resources?> { null }
+val LocalLanguageCode = staticCompositionLocalOf { "en" }
+
+@Composable
+fun appStr(@StringRes id: Int): String {
+    val res = LocalAppResources.current ?: LocalContext.current.resources
+    return res.getString(id)
+}
+
+@Composable
+fun appStr(@StringRes id: Int, vararg formatArgs: Any): String {
+    val res = LocalAppResources.current ?: LocalContext.current.resources
+    return res.getString(id, *formatArgs)
+}
 
 val AnekFontFamily = FontFamily(
     Font(R.font.anek_latin, FontWeight.Normal),
@@ -227,6 +243,9 @@ private val AppTypography = Typography(
 @Composable
 fun PayStripTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    reducedMotionOverride: Boolean = false,
+    appResources: Resources? = null,
+    languageCode: String = "en",
     content: @Composable () -> Unit
 ) {
     val colors = if (darkTheme) DarkPayStripColors else LightPayStripColors
@@ -235,11 +254,13 @@ fun PayStripTheme(
     val animScale = runCatching {
         Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
     }.getOrDefault(1f)
-    val reducedMotion = animScale == 0f
+    val reducedMotion = animScale == 0f || reducedMotionOverride
 
     CompositionLocalProvider(
         LocalPayStripColors provides colors,
-        LocalReducedMotion provides reducedMotion
+        LocalReducedMotion provides reducedMotion,
+        LocalAppResources provides appResources,
+        LocalLanguageCode provides languageCode
     ) {
         MaterialTheme(
             colorScheme = scheme,

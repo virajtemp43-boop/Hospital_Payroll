@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.hospitalpayroll.paystrip.data.importexport.DelimitedFileParser
+import com.hospitalpayroll.paystrip.data.importexport.ExportPreviewPayload
+import com.hospitalpayroll.paystrip.data.importexport.ExportSpec
 import com.hospitalpayroll.paystrip.data.importexport.ParsedSpreadsheet
 import com.hospitalpayroll.paystrip.data.importexport.PayslipPdfGenerator
 import com.hospitalpayroll.paystrip.data.repository.ActionResult
@@ -22,6 +24,220 @@ class MainViewModel(
 
     val snapshot: StateFlow<PayrollAppSnapshot?> = repository.snapshotFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    private val _exportSpec = MutableStateFlow(ExportSpec())
+    val exportSpec: StateFlow<ExportSpec> = _exportSpec.asStateFlow()
+
+    fun updateExportSpec(transform: (ExportSpec) -> ExportSpec) {
+        _exportSpec.value = transform(_exportSpec.value)
+    }
+
+    fun buildExportPreview(spec: ExportSpec = _exportSpec.value): ExportPreviewPayload? {
+        val snap = snapshot.value ?: return null
+        return repository.buildExportPreview(snap, spec)
+    }
+
+    fun runExport(spec: ExportSpec = _exportSpec.value, launchPrint: Boolean = false, onResult: (ActionResult) -> Unit) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(repository.runExportAndSaveHistory(snap, spec, launchPrint))
+        }
+    }
+
+    fun switchActiveRole(role: UserRole, onResult: (ActionResult) -> Unit) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(repository.switchActiveRole(snap, role))
+        }
+    }
+
+    fun signOutDevice(deviceId: String, onResult: (ActionResult) -> Unit) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(repository.signOutSpecificDevice(snap, deviceId))
+        }
+    }
+
+    fun markEmployeeReviewed(employeeId: String, reviewed: Boolean, onResult: (ActionResult) -> Unit) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(repository.markEmployeeReviewed(snap, employeeId, reviewed))
+        }
+    }
+
+    fun flagEmployeeInRun(employeeId: String, reason: String, onResult: (ActionResult) -> Unit) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(repository.flagEmployeeInRun(snap, employeeId, reason))
+        }
+    }
+
+    fun submitAttendanceCorrection(
+        workDate: LocalDate,
+        requestedState: AttendanceDayState,
+        reason: String,
+        onResult: (ActionResult) -> Unit
+    ) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(repository.submitAttendanceCorrection(snap, workDate, requestedState, reason))
+        }
+    }
+
+    fun reviewAttendanceCorrection(
+        requestId: String,
+        accept: Boolean,
+        note: String,
+        onResult: (ActionResult) -> Unit
+    ) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(repository.reviewAttendanceCorrection(snap, requestId, accept, note))
+        }
+    }
+
+    fun updateEmployeeWithReason(
+        employeeId: String,
+        fullName: String,
+        email: String,
+        phone: String,
+        department: Department,
+        departmentNameOverride: String,
+        departmentCode: String,
+        designation: String,
+        category: EmploymentCategory,
+        changeReason: String,
+        onResult: (ActionResult) -> Unit
+    ) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(
+                repository.updateEmployeeProfileWithReason(
+                    snap, employeeId, fullName, email, phone,
+                    department, departmentNameOverride, departmentCode, designation, category, changeReason
+                )
+            )
+        }
+    }
+
+    fun archiveEmployee(
+        employeeId: String,
+        reason: String,
+        effectiveDate: LocalDate,
+        passwordConfirm: String,
+        onResult: (ActionResult) -> Unit
+    ) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(repository.archiveEmployee(snap, employeeId, reason, effectiveDate, passwordConfirm))
+        }
+    }
+
+    fun reactivateEmployee(employeeId: String, reason: String, onResult: (ActionResult) -> Unit) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(repository.reactivateEmployee(snap, employeeId, reason))
+        }
+    }
+
+    fun attemptDeleteEmployee(employeeId: String, passwordConfirm: String, onResult: (ActionResult) -> Unit) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(repository.attemptDeleteEmployee(snap, employeeId, passwordConfirm))
+        }
+    }
+
+    fun saveDepartment(
+        existingId: String?,
+        code: String,
+        name: String,
+        description: String,
+        active: Boolean,
+        onResult: (ActionResult) -> Unit
+    ) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(repository.saveDepartment(snap, existingId, code, name, description, active))
+        }
+    }
+
+    fun saveDesignation(
+        existingId: String?,
+        name: String,
+        departmentCode: String,
+        active: Boolean,
+        onResult: (ActionResult) -> Unit
+    ) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(repository.saveDesignation(snap, existingId, name, departmentCode, active))
+        }
+    }
+
+    fun saveCategory(
+        existingId: String?,
+        name: String,
+        active: Boolean,
+        onResult: (ActionResult) -> Unit
+    ) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(repository.saveCategory(snap, existingId, name, active))
+        }
+    }
+
+    fun updateUserRoles(targetUserId: String, newRoles: Set<UserRole>, onResult: (ActionResult) -> Unit) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(repository.updateUserRoles(snap, targetUserId, newRoles))
+        }
+    }
+
+    fun createNotice(
+        title: String,
+        body: String,
+        audienceTarget: String,
+        priority: NoticePriority,
+        expiresDate: LocalDate?,
+        requiresAck: Boolean,
+        onResult: (ActionResult) -> Unit
+    ) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(repository.createAdminNotice(snap, title, body, audienceTarget, priority, expiresDate, requiresAck))
+        }
+    }
+
+    fun acknowledgeNotice(noticeId: String, onResult: (ActionResult) -> Unit) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(repository.acknowledgeNotice(snap, noticeId))
+        }
+    }
+
+    fun addRecognition(
+        recipientEmployeeId: String,
+        category: String,
+        citation: String,
+        quarterLabel: String,
+        onResult: (ActionResult) -> Unit
+    ) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(repository.addRecognition(snap, recipientEmployeeId, category, citation, quarterLabel))
+        }
+    }
+
+    fun disputeRecognition(recognitionId: String, note: String, onResult: (ActionResult) -> Unit) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(repository.disputeRecognition(snap, recognitionId, note))
+        }
+    }
+
+    fun toggleReducedMotion(enabled: Boolean) {
+        viewModelScope.launch { repository.updatePreferences { it.copy(reducedMotionOverride = enabled) } }
+    }
 
     fun signIn(
         staffId: String,
@@ -249,10 +465,10 @@ class MainViewModel(
         }
     }
 
-    fun createNewRun(periodChoice: String, onResult: (ActionResult) -> Unit) {
+    fun createNewRun(year: Int, month: Int, prefillBaselineAttendance: Boolean, onResult: (ActionResult) -> Unit) {
         val snap = snapshot.value ?: return
         viewModelScope.launch {
-            onResult(repository.createNewPayrollRun(snap, periodChoice))
+            onResult(repository.createNewPayrollRun(snap, year, month, prefillBaselineAttendance))
         }
     }
 
@@ -363,13 +579,29 @@ class MainViewModel(
     }
 
     fun savePayrollSettings(
+        cutoffDayRaw: String,
+        pfFlatRaw: String,
+        ptFlatRaw: String,
+        overtimeRateRaw: String,
+        unpaidLeaveRateRaw: String,
         roundingMode: RoundingModeSetting,
         preparerMayApprove: Boolean,
         onResult: (ActionResult) -> Unit
     ) {
         val snap = snapshot.value ?: return
         viewModelScope.launch {
-            onResult(repository.savePayrollSettings(snap, roundingMode, preparerMayApprove))
+            onResult(
+                repository.savePayrollSettings(
+                    snapshot = snap,
+                    cutoffDayRaw = cutoffDayRaw,
+                    pfFlatRaw = pfFlatRaw,
+                    ptFlatRaw = ptFlatRaw,
+                    overtimeRateRaw = overtimeRateRaw,
+                    unpaidLeaveRateRaw = unpaidLeaveRateRaw,
+                    roundingMode = roundingMode,
+                    preparerMayApprove = preparerMayApprove
+                )
+            )
         }
     }
 
@@ -452,152 +684,13 @@ class MainViewModel(
         viewModelScope.launch { repository.markAllNoticesRead() }
     }
 
-    fun submitAttendanceCorrection(
-        dateIso: String,
-        dateLabel: String,
-        requestedState: AttendanceDayState,
-        reason: String,
-        onResult: (ActionResult) -> Unit
-    ) {
-        val snap = snapshot.value ?: return
-        viewModelScope.launch {
-            onResult(repository.submitAttendanceCorrection(snap, dateIso, dateLabel, requestedState, reason))
-        }
+    fun markNoticeRead(noticeId: String) {
+        viewModelScope.launch { repository.markNoticeRead(noticeId) }
     }
 
-    fun resolveAttendanceCorrection(
-        requestId: String,
-        accept: Boolean,
-        reviewerNote: String,
-        onResult: (ActionResult) -> Unit
-    ) {
+    fun clearReadNotices() {
         val snap = snapshot.value ?: return
-        viewModelScope.launch {
-            onResult(repository.resolveAttendanceCorrection(snap, requestId, accept, reviewerNote))
-        }
-    }
-
-    fun setEmployeeReviewStatus(
-        employeeId: String,
-        reviewed: Boolean,
-        comment: String,
-        onResult: (ActionResult) -> Unit
-    ) {
-        val snap = snapshot.value ?: return
-        viewModelScope.launch {
-            onResult(repository.setEmployeeReviewStatus(snap, employeeId, reviewed, comment))
-        }
-    }
-
-    fun markAllReadyReviewed(onResult: (ActionResult) -> Unit) {
-        val snap = snapshot.value ?: return
-        viewModelScope.launch {
-            onResult(repository.markAllReadyReviewed(snap))
-        }
-    }
-
-    fun logSensitiveReveal(employeeId: String, password: String, onResult: (ActionResult) -> Unit) {
-        val snap = snapshot.value ?: return
-        viewModelScope.launch {
-            onResult(repository.logSensitiveReveal(snap, employeeId, password))
-        }
-    }
-
-    fun archiveOrReactivateEmployee(
-        employeeId: String,
-        archive: Boolean,
-        reason: String,
-        password: String,
-        onResult: (ActionResult) -> Unit
-    ) {
-        val snap = snapshot.value ?: return
-        viewModelScope.launch {
-            onResult(repository.archiveOrReactivateEmployee(snap, employeeId, archive, reason, password))
-        }
-    }
-
-    fun saveDepartmentMeta(
-        code: String,
-        name: String,
-        kind: String,
-        parentDepartment: String,
-        description: String,
-        onResult: (ActionResult) -> Unit
-    ) {
-        val snap = snapshot.value ?: return
-        viewModelScope.launch {
-            onResult(repository.saveDepartmentMeta(snap, code, name, kind, parentDepartment, description))
-        }
-    }
-
-    fun toggleDepartmentMetaActive(code: String, onResult: (ActionResult) -> Unit) {
-        val snap = snapshot.value ?: return
-        viewModelScope.launch {
-            onResult(repository.toggleDepartmentMetaActive(snap, code))
-        }
-    }
-
-    fun publishNotice(
-        title: String,
-        message: String,
-        priority: NoticePriority,
-        targetRoute: String,
-        requiresAck: Boolean,
-        onResult: (ActionResult) -> Unit
-    ) {
-        val snap = snapshot.value ?: return
-        viewModelScope.launch {
-            onResult(repository.publishNotice(snap, title, message, priority, targetRoute, requiresAck))
-        }
-    }
-
-    fun exportCustomReport(
-        context: Context,
-        title: String,
-        headers: List<String>,
-        rows: List<List<String>>,
-        format: String,
-        onResult: (ActionResult) -> Unit
-    ) {
-        val snap = snapshot.value ?: return
-        viewModelScope.launch {
-            PayslipPdfGenerator.exportCustomTable(context, title, headers, rows, format)
-                .onSuccess { file ->
-                    val mime = if (format.equals("PDF", ignoreCase = true)) "application/pdf" else "text/csv"
-                    val res = repository.recordExportHistory(snap, title, format, rows.size, file.absolutePath)
-                    PayslipPdfGenerator.shareFile(context, file, mime, title)
-                    onResult(res)
-                }
-                .onFailure {
-                    onResult(ActionResult.Failure(it.message ?: "Export failed."))
-                }
-        }
-    }
-
-    fun submitMyPayQuestion(
-        periodLabel: String,
-        issueTitle: String,
-        explanation: String,
-        onResult: (ActionResult) -> Unit
-    ) {
-        val snap = snapshot.value ?: return
-        viewModelScope.launch {
-            onResult(repository.submitMyPayQuestion(snap, periodLabel, issueTitle, explanation))
-        }
-    }
-
-    fun disputeRecognition(recognitionId: String, reason: String, onResult: (ActionResult) -> Unit) {
-        val snap = snapshot.value ?: return
-        viewModelScope.launch {
-            onResult(repository.disputeRecognition(snap, recognitionId, reason))
-        }
-    }
-
-    fun acknowledgeNotice(noticeId: String, onResult: (ActionResult) -> Unit) {
-        val snap = snapshot.value ?: return
-        viewModelScope.launch {
-            onResult(repository.acknowledgeNotice(snap, noticeId))
-        }
+        repository.clearReadNotices(snap)
     }
 
     companion object {

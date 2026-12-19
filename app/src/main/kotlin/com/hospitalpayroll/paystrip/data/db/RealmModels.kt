@@ -8,13 +8,14 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 
 /**
- * MongoDB Realm Object collections for offline hospital payroll persistence.
+ * MongoDB Realm Object collections (Schema v2) for offline hospital payroll persistence.
  */
 class EmployeeRealm : RealmObject {
     @PrimaryKey var employeeId: String = ""
     var fullName: String = ""
     var firstName: String = ""
     var departmentName: String = ""
+    var departmentCode: String = ""
     var designation: String = ""
     var categoryName: String = ""
     var email: String = ""
@@ -28,6 +29,7 @@ class EmployeeRealm : RealmObject {
     var basicSalaryPlain: String = "0"
     var allowancesPlain: String = "0"
     var effectiveFromIso: String = "2026-04-01"
+    var joinedIso: String = "2025-06-01"
     var bgHex: Long = 0L
     var accentHex: Long = 0L
     var skinHex: Long = 0L
@@ -39,50 +41,61 @@ class EmployeeRealm : RealmObject {
     var toolPath: String = ""
     var hasMissingEffectiveDateRevision: Boolean = false
     var proposedRevisionAmountPlain: String? = null
-    var archived: Boolean = false
+    var isArchived: Boolean = false
     var archiveReason: String? = null
+    var archivedAtIso: String? = null
+    var archivedBy: String? = null
 
-    fun toDomain(): EmployeePayrollProfile = EmployeePayrollProfile(
-        employeeId = employeeId,
-        fullName = fullName,
-        firstName = firstName,
-        department = Department.fromName(departmentName),
-        designation = designation,
-        category = EmploymentCategory.fromName(categoryName),
-        email = email,
-        phone = phone,
-        photoPath = photoPath,
-        barcodeCode = barcodeCode.ifBlank { "CC-$employeeId" },
-        maskedBankAccount = maskedBankAccount,
-        hasBankAccount = hasBankAccount,
-        bankChangedNotice = bankChangedNotice,
-        maskedPan = maskedPan,
-        basicSalary = BigDecimal(basicSalaryPlain),
-        allowances = BigDecimal(allowancesPlain),
-        effectiveFrom = LocalDate.parse(effectiveFromIso),
-        avatar = AvatarVisual(
-            bgHex = bgHex,
-            accentHex = accentHex,
-            skinHex = skinHex,
-            hairHex = hairHex,
-            wearHex = wearHex,
-            hairPath = hairPath,
-            capPath = capPath,
-            markPath = markPath,
-            toolPath = toolPath
-        ),
-        hasMissingEffectiveDateRevision = hasMissingEffectiveDateRevision,
-        proposedRevisionAmount = proposedRevisionAmountPlain?.let { BigDecimal(it) },
-        archived = archived,
-        archiveReason = archiveReason
-    )
+    fun toDomain(): EmployeePayrollProfile {
+        val dept = Department.fromName(departmentName)
+        return EmployeePayrollProfile(
+            employeeId = employeeId,
+            fullName = fullName,
+            firstName = firstName,
+            department = dept,
+            designation = designation,
+            category = EmploymentCategory.fromName(categoryName),
+            email = email,
+            phone = phone,
+            photoPath = photoPath,
+            barcodeCode = barcodeCode.ifBlank { "CC-$employeeId" },
+            maskedBankAccount = maskedBankAccount,
+            hasBankAccount = hasBankAccount,
+            bankChangedNotice = bankChangedNotice,
+            maskedPan = maskedPan,
+            basicSalary = BigDecimal(basicSalaryPlain),
+            allowances = BigDecimal(allowancesPlain),
+            effectiveFrom = runCatching { LocalDate.parse(effectiveFromIso) }.getOrDefault(LocalDate.of(2026, 4, 1)),
+            avatar = AvatarVisual(
+                bgHex = bgHex,
+                accentHex = accentHex,
+                skinHex = skinHex,
+                hairHex = hairHex,
+                wearHex = wearHex,
+                hairPath = hairPath,
+                capPath = capPath,
+                markPath = markPath,
+                toolPath = toolPath
+            ),
+            hasMissingEffectiveDateRevision = hasMissingEffectiveDateRevision,
+            proposedRevisionAmount = proposedRevisionAmountPlain?.let { BigDecimal(it) },
+            departmentNameOverride = departmentName.takeIf { it.isNotBlank() },
+            departmentCode = departmentCode.ifBlank { dept.defaultCode },
+            joinedDate = runCatching { LocalDate.parse(joinedIso) }.getOrDefault(LocalDate.of(2025, 6, 1)),
+            isArchived = isArchived,
+            archiveReason = archiveReason,
+            archivedAtDate = archivedAtIso?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
+            archivedBy = archivedBy
+        )
+    }
 
     companion object {
         fun fromDomain(e: EmployeePayrollProfile): EmployeeRealm = EmployeeRealm().apply {
             employeeId = e.employeeId
             fullName = e.fullName
             firstName = e.firstName
-            departmentName = e.department.name
+            departmentName = e.displayDepartmentName
+            departmentCode = e.departmentCode
             designation = e.designation
             categoryName = e.category.name
             email = e.email
@@ -96,6 +109,7 @@ class EmployeeRealm : RealmObject {
             basicSalaryPlain = e.basicSalary.toPlainString()
             allowancesPlain = e.allowances.toPlainString()
             effectiveFromIso = e.effectiveFrom.toString()
+            joinedIso = e.joinedDate.toString()
             bgHex = e.avatar.bgHex
             accentHex = e.avatar.accentHex
             skinHex = e.avatar.skinHex
@@ -107,10 +121,41 @@ class EmployeeRealm : RealmObject {
             toolPath = e.avatar.toolPath
             hasMissingEffectiveDateRevision = e.hasMissingEffectiveDateRevision
             proposedRevisionAmountPlain = e.proposedRevisionAmount?.toPlainString()
-            archived = e.archived
+            isArchived = e.isArchived
             archiveReason = e.archiveReason
+            archivedAtIso = e.archivedAtDate?.toString()
+            archivedBy = e.archivedBy
         }
     }
+}
+
+class DepartmentRealm : RealmObject {
+    @PrimaryKey var id: String = ""
+    var code: String = ""
+    var name: String = ""
+    var description: String = ""
+    var active: Boolean = true
+    var bgHex: Long = 0xFFCDEBE7
+    var accentHex: Long = 0xFF0B7A75
+
+    fun toDomain() = DepartmentMaster(id, code, name, description, active, bgHex, accentHex)
+}
+
+class DesignationRealm : RealmObject {
+    @PrimaryKey var id: String = ""
+    var name: String = ""
+    var departmentCode: String = ""
+    var active: Boolean = true
+
+    fun toDomain() = DesignationMaster(id, name, departmentCode, active)
+}
+
+class EmploymentCategoryRealm : RealmObject {
+    @PrimaryKey var id: String = ""
+    var name: String = ""
+    var active: Boolean = true
+
+    fun toDomain() = CategoryMaster(id, name, active)
 }
 
 class SalaryRevisionRealm : RealmObject {
@@ -193,23 +238,41 @@ class PayrollRunRealm : RealmObject {
     var auditRef: String? = null
     var returnReason: String? = null
     var ruleVersion: String = ""
+    var reviewedEmployeeIdsCsv: String = ""
+    var flaggedNotesEncoded: String = "" // empId::reason||empId2::reason2
+    var contributorIdsCsv: String = ""
 
-    fun toDomain(): PayrollRunRecord = PayrollRunRecord(
-        runId = runId,
-        periodId = periodId,
-        state = PayrollRunState.valueOf(stateName),
-        preparedById = preparedById,
-        preparedByName = preparedByName,
-        approvedById = approvedById,
-        approvedByName = approvedByName,
-        finalizedByName = finalizedByName,
-        finalizedAt = finalizedAtIso?.let { LocalDateTime.parse(it) },
-        auditRef = auditRef,
-        returnReason = returnReason,
-        ruleVersion = ruleVersion
-    )
+    fun toDomain(): PayrollRunRecord {
+        val reviewed = reviewedEmployeeIdsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val flagged = flaggedNotesEncoded.split("||")
+            .mapNotNull { entry ->
+                val parts = entry.split("::", limit = 2)
+                if (parts.size == 2 && parts[0].isNotBlank()) parts[0] to parts[1] else null
+            }.toMap()
+        val contributors = (contributorIdsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() } + preparedById).toSet()
+        return PayrollRunRecord(
+            runId = runId,
+            periodId = periodId,
+            state = PayrollRunState.valueOf(stateName),
+            preparedById = preparedById,
+            preparedByName = preparedByName,
+            approvedById = approvedById,
+            approvedByName = approvedByName,
+            finalizedByName = finalizedByName,
+            finalizedAt = finalizedAtIso?.let { LocalDateTime.parse(it) },
+            auditRef = auditRef,
+            returnReason = returnReason,
+            ruleVersion = ruleVersion,
+            reviewedEmployeeIds = reviewed,
+            flaggedEmployees = flagged,
+            contributorIds = contributors
+        )
+    }
 
     companion object {
+        fun encodeFlags(map: Map<String, String>): String =
+            map.entries.joinToString("||") { "${it.key}::${it.value.replace("||", " ").replace("::", ":")}" }
+
         fun fromDomain(r: PayrollRunRecord): PayrollRunRealm = PayrollRunRealm().apply {
             runId = r.runId
             periodId = r.periodId
@@ -223,6 +286,9 @@ class PayrollRunRealm : RealmObject {
             auditRef = r.auditRef
             returnReason = r.returnReason
             ruleVersion = r.ruleVersion
+            reviewedEmployeeIdsCsv = r.reviewedEmployeeIds.joinToString(",")
+            flaggedNotesEncoded = encodeFlags(r.flaggedEmployees)
+            contributorIdsCsv = r.contributorIds.joinToString(",")
         }
     }
 }
@@ -292,6 +358,123 @@ class PayrollInputRealm : RealmObject {
     }
 }
 
+class AttendanceDayRealm : RealmObject {
+    @PrimaryKey var id: String = "" // "$employeeId|$workDateIso"
+    var employeeId: String = ""
+    var periodId: String = ""
+    var workDateIso: String = ""
+    var stateName: String = AttendanceDayState.NOT_RECORDED.name
+    var sourceMethodName: String? = null
+    var sourceRef: String = ""
+    var verified: Boolean = true
+    var updatedBy: String = ""
+    var updatedAtLabel: String = ""
+
+    fun toDomain(): AttendanceDayRecord = AttendanceDayRecord(
+        id = id,
+        employeeId = employeeId,
+        periodId = periodId,
+        workDate = LocalDate.parse(workDateIso),
+        state = runCatching { AttendanceDayState.valueOf(stateName) }.getOrDefault(AttendanceDayState.NOT_RECORDED),
+        sourceMethod = sourceMethodName?.let { runCatching { InputSourceMethod.valueOf(it) }.getOrNull() },
+        sourceRef = sourceRef,
+        verified = verified,
+        updatedBy = updatedBy,
+        updatedAtLabel = updatedAtLabel
+    )
+}
+
+class AttendanceCorrectionRealm : RealmObject {
+    @PrimaryKey var id: String = ""
+    var employeeId: String = ""
+    var employeeName: String = ""
+    var periodId: String = ""
+    var workDateIso: String = ""
+    var currentStateName: String = AttendanceDayState.UNPAID_LEAVE.name
+    var requestedStateName: String = AttendanceDayState.PRESENT.name
+    var reason: String = ""
+    var statusName: String = AttendanceCorrectionStatus.SUBMITTED.name
+    var reviewerName: String? = null
+    var reviewerNote: String? = null
+    var createdAtLabel: String = ""
+
+    fun toDomain(): AttendanceCorrectionRequest = AttendanceCorrectionRequest(
+        id = id,
+        employeeId = employeeId,
+        employeeName = employeeName,
+        periodId = periodId,
+        workDate = LocalDate.parse(workDateIso),
+        currentState = runCatching { AttendanceDayState.valueOf(currentStateName) }.getOrDefault(AttendanceDayState.NOT_RECORDED),
+        requestedState = runCatching { AttendanceDayState.valueOf(requestedStateName) }.getOrDefault(AttendanceDayState.PRESENT),
+        reason = reason,
+        status = runCatching { AttendanceCorrectionStatus.valueOf(statusName) }.getOrDefault(AttendanceCorrectionStatus.SUBMITTED),
+        reviewerName = reviewerName,
+        reviewerNote = reviewerNote,
+        createdAtLabel = createdAtLabel
+    )
+}
+
+class RecognitionRealm : RealmObject {
+    @PrimaryKey var id: String = ""
+    var recipientEmployeeId: String = ""
+    var recipientName: String = ""
+    var departmentName: String = ""
+    var category: String = ""
+    var citation: String = ""
+    var quarterLabel: String = ""
+    var nominatedBy: String = ""
+    var approvedBy: String = ""
+    var dateLabel: String = ""
+    var statusName: String = RecognitionStatus.APPROVED.name
+    var disputeNote: String? = null
+
+    fun toDomain(): RecognitionRecord = RecognitionRecord(
+        id = id,
+        recipientEmployeeId = recipientEmployeeId,
+        recipientName = recipientName,
+        departmentName = departmentName,
+        category = category,
+        citation = citation,
+        quarterLabel = quarterLabel,
+        nominatedBy = nominatedBy,
+        approvedBy = approvedBy,
+        dateLabel = dateLabel,
+        status = runCatching { RecognitionStatus.valueOf(statusName) }.getOrDefault(RecognitionStatus.APPROVED),
+        disputeNote = disputeNote
+    )
+}
+
+class ExportJobRealm : RealmObject {
+    @PrimaryKey var id: String = ""
+    var sortOrder: Long = 0L
+    var title: String = ""
+    var datasetType: String = ""
+    var format: String = ""
+    var periodLabel: String = ""
+    var recordCount: Int = 0
+    var createdBy: String = ""
+    var timestampLabel: String = ""
+    var filterSummary: String = ""
+    var status: String = ""
+    var retentionNote: String = ""
+    var filePath: String? = null
+
+    fun toDomain(): ExportJobRecord = ExportJobRecord(
+        id = id,
+        title = title,
+        datasetType = datasetType,
+        format = format,
+        periodLabel = periodLabel,
+        recordCount = recordCount,
+        createdBy = createdBy,
+        timestampLabel = timestampLabel,
+        filterSummary = filterSummary,
+        status = status,
+        retentionNote = retentionNote,
+        filePath = filePath
+    )
+}
+
 class ImportBatchRealm : RealmObject {
     @PrimaryKey var batchId: String = ""
     var fileName: String = ""
@@ -356,7 +539,8 @@ class PayslipRealm : RealmObject {
         paidDateLabel = paidDateLabel,
         paymentReference = paymentReference,
         policyVersion = policyVersion,
-        auditRef = auditRef
+        auditRef = auditRef,
+        departmentNameSnapshot = departmentName
     )
 
     companion object {
@@ -365,7 +549,7 @@ class PayslipRealm : RealmObject {
             employeeId = p.employeeId
             employeeName = p.employeeName
             designation = p.designation
-            departmentName = p.department.name
+            departmentName = p.departmentNameSnapshot
             maskedBankAccount = p.maskedBankAccount
             periodId = p.periodId
             periodLabel = p.periodLabel
@@ -416,7 +600,10 @@ class UserAccountRealm : RealmObject {
     var staffId: String = ""
     var fullName: String = ""
     var roleName: String = ""
+    var rolesCsv: String = ""
+    var activeRoleName: String = ""
     var deviceLabel: String = ""
+    var devicesEncoded: String = "" // devId|short|full|lastActive|isCurrent ;; ...
     var sessionRevoked: Boolean = false
     var email: String = ""
     var phone: String = ""
@@ -442,143 +629,18 @@ class NoticeRealm : RealmObject {
     @PrimaryKey var id: String = ""
     var title: String = ""
     var subtitle: String = ""
+    var body: String = ""
     var statusTag: String? = null
     var isActionNeeded: Boolean = true
     var isRead: Boolean = false
     var targetRoute: String = ""
     var priorityName: String = NoticePriority.NORMAL.name
+    var audienceTarget: String = "All employees"
+    var publishDateIso: String = "2026-12-16"
+    var expiresDateIso: String? = null
     var requiresAck: Boolean = false
-    var acknowledged: Boolean = false
-}
-
-class AttendanceDayRealm : RealmObject {
-    @PrimaryKey var id: String = ""
-    var employeeId: String = ""
-    var dateIso: String = ""
-    var periodId: String = ""
-    var stateName: String = AttendanceDayState.PRESENT.name
-    var sourceLabel: String = ""
-    var verificationLabel: String = ""
-
-    fun toDomain(): AttendanceDayRecord = AttendanceDayRecord(
-        id = id,
-        employeeId = employeeId,
-        dateIso = dateIso,
-        periodId = periodId,
-        state = runCatching { AttendanceDayState.valueOf(stateName) }.getOrDefault(AttendanceDayState.NOT_RECORDED),
-        sourceLabel = sourceLabel,
-        verificationLabel = verificationLabel
-    )
-}
-
-class AttendanceCorrectionRealm : RealmObject {
-    @PrimaryKey var id: String = ""
-    var employeeId: String = ""
-    var employeeName: String = ""
-    var dateIso: String = ""
-    var dateLabel: String = ""
-    var requestedStateName: String = AttendanceDayState.PRESENT.name
-    var reason: String = ""
-    var statusName: String = CorrectionRequestStatus.UNDER_REVIEW.name
-    var reviewerNote: String? = null
-
-    fun toDomain(): AttendanceCorrectionRequest = AttendanceCorrectionRequest(
-        id = id,
-        employeeId = employeeId,
-        employeeName = employeeName,
-        dateIso = dateIso,
-        dateLabel = dateLabel,
-        requestedState = runCatching { AttendanceDayState.valueOf(requestedStateName) }.getOrDefault(AttendanceDayState.PRESENT),
-        reason = reason,
-        status = runCatching { CorrectionRequestStatus.valueOf(statusName) }.getOrDefault(CorrectionRequestStatus.UNDER_REVIEW),
-        reviewerNote = reviewerNote
-    )
-}
-
-class EmployeeReviewRealm : RealmObject {
-    @PrimaryKey var id: String = ""
-    var runId: String = ""
-    var employeeId: String = ""
-    var statusName: String = EmployeeReviewStatus.TO_REVIEW.name
-    var reviewerName: String? = null
-    var comment: String? = null
-    var updatedAtLabel: String = ""
-
-    fun toDomain(): EmployeeReviewRecord = EmployeeReviewRecord(
-        id = id,
-        runId = runId,
-        employeeId = employeeId,
-        status = runCatching { EmployeeReviewStatus.valueOf(statusName) }.getOrDefault(EmployeeReviewStatus.TO_REVIEW),
-        reviewerName = reviewerName,
-        comment = comment,
-        updatedAtLabel = updatedAtLabel
-    )
-}
-
-class DepartmentMetaRealm : RealmObject {
-    @PrimaryKey var code: String = ""
-    var name: String = ""
-    var kind: String = "DEPARTMENT"
-    var parentDepartment: String = ""
-    var description: String = ""
-    var active: Boolean = true
-
-    fun toDomain(): DepartmentMetaRecord = DepartmentMetaRecord(
-        code = code,
-        name = name,
-        kind = kind,
-        parentDepartment = parentDepartment,
-        description = description,
-        active = active
-    )
-}
-
-class ExportHistoryRealm : RealmObject {
-    @PrimaryKey var id: String = ""
-    var reportTitle: String = ""
-    var format: String = "CSV"
-    var recordCount: Int = 0
-    var createdBy: String = ""
-    var timestampLabel: String = ""
-    var resultStatus: String = "Shared"
-    var filePath: String? = null
-
-    fun toDomain(): ExportHistoryRecord = ExportHistoryRecord(
-        id = id,
-        reportTitle = reportTitle,
-        format = format,
-        recordCount = recordCount,
-        createdBy = createdBy,
-        timestampLabel = timestampLabel,
-        resultStatus = resultStatus,
-        filePath = filePath
-    )
-}
-
-class RecognitionRealm : RealmObject {
-    @PrimaryKey var id: String = ""
-    var employeeId: String = ""
-    var employeeName: String = ""
-    var category: String = ""
-    var note: String = ""
-    var approvedBy: String = ""
-    var dateLabel: String = ""
-    var periodLabel: String = ""
-    var disputed: Boolean = false
-    var disputeReason: String? = null
-
-    fun toDomain(): RecognitionRecord = RecognitionRecord(
-        id = id,
-        employeeId = employeeId,
-        employeeName = employeeName,
-        category = category,
-        note = note,
-        approvedBy = approvedBy,
-        dateLabel = dateLabel,
-        periodLabel = periodLabel,
-        disputed = disputed,
-        disputeReason = disputeReason
-    )
+    var acknowledgedByCsv: String = ""
+    var createdBy: String = "System"
 }
 
 class ComplianceRuleRealm : RealmObject {
@@ -594,6 +656,8 @@ class ComplianceRuleRealm : RealmObject {
     var roundingModeName: String = ""
     var preparerMayApprove: Boolean = false
     var supportedImportTypes: String = ""
+    var recognitionEnabled: Boolean = true
+    var recognitionRankingsEnabled: Boolean = false
 
     fun toDomain(): ComplianceRuleSet = ComplianceRuleSet(
         version = version,
@@ -607,7 +671,9 @@ class ComplianceRuleRealm : RealmObject {
         overtimeWarningThresholdHours = overtimeWarningThresholdHours,
         roundingMode = RoundingModeSetting.valueOf(roundingModeName),
         preparerMayApprove = preparerMayApprove,
-        supportedImportTypes = supportedImportTypes
+        supportedImportTypes = supportedImportTypes,
+        recognitionEnabled = recognitionEnabled,
+        recognitionRankingsEnabled = recognitionRankingsEnabled
     )
 
     companion object {
@@ -624,6 +690,8 @@ class ComplianceRuleRealm : RealmObject {
             roundingModeName = r.roundingMode.name
             preparerMayApprove = r.preparerMayApprove
             supportedImportTypes = r.supportedImportTypes
+            recognitionEnabled = r.recognitionEnabled
+            recognitionRankingsEnabled = r.recognitionRankingsEnabled
         }
     }
 }
@@ -639,4 +707,5 @@ class AppPreferencesRealm : RealmObject {
     var offlineModeSimulated: Boolean = false
     var pendingSyncCount: Int = 0
     var syncStatusName: String = SyncStatus.SYNCED.name
+    var reducedMotionOverride: Boolean = false
 }

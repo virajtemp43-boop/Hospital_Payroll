@@ -1,10 +1,17 @@
 package com.hospitalpayroll.paystrip.data.repository
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import com.hospitalpayroll.paystrip.data.db.*
 import com.hospitalpayroll.paystrip.data.importexport.DelimitedFileParser
+import com.hospitalpayroll.paystrip.data.importexport.ExportCenterEngine
+import com.hospitalpayroll.paystrip.data.importexport.ExportPreviewPayload
+import com.hospitalpayroll.paystrip.data.importexport.ExportSpec
 import com.hospitalpayroll.paystrip.data.importexport.ParsedSpreadsheet
+import com.hospitalpayroll.paystrip.data.importexport.PayslipPdfGenerator
+import com.hospitalpayroll.paystrip.data.notify.PayStripNotificationHelper
 import com.hospitalpayroll.paystrip.data.security.KeystoreCryptoHelper
 import com.hospitalpayroll.paystrip.data.security.PasswordHasher
 import com.hospitalpayroll.paystrip.data.sync.SyncWorker
@@ -21,6 +28,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -35,7 +43,8 @@ data class AppPreferencesState(
     val notifyPayslips: Boolean = true,
     val offlineModeSimulated: Boolean = false,
     val pendingSyncCount: Int = 0,
-    val syncStatusName: String = SyncStatus.SYNCED.name
+    val syncStatusName: String = SyncStatus.SYNCED.name,
+    val reducedMotionOverride: Boolean = false
 )
 
 data class ImportBatchSummary(
@@ -69,13 +78,41 @@ data class PayrollAppSnapshot(
     val preferences: AppPreferencesState,
     val committedImportHashes: Set<String>,
     val importBatches: List<ImportBatchSummary>,
+    val departments: List<DepartmentMaster> = emptyList(),
+    val designations: List<DesignationMaster> = emptyList(),
+    val categories: List<CategoryMaster> = emptyList(),
     val attendanceDays: List<AttendanceDayRecord> = emptyList(),
     val attendanceCorrections: List<AttendanceCorrectionRequest> = emptyList(),
-    val employeeReviews: List<EmployeeReviewRecord> = emptyList(),
-    val departmentMeta: List<DepartmentMetaRecord> = emptyList(),
-    val exportHistory: List<ExportHistoryRecord> = emptyList(),
-    val recognitions: List<RecognitionRecord> = emptyList()
-)
+    val recognitions: List<RecognitionRecord> = emptyList(),
+    val exportHistory: List<ExportJobRecord> = emptyList(),
+    val calculationAuditFindings: List<CalculationAuditFinding> = emptyList(),
+    val dismissedNoticeIds: Set<String> = emptySet()
+) {
+    fun noticesForCurrentUser(): List<AppNoticeRecord> {
+        val user = currentUser ?: return notices
+        val empDept = employees.firstOrNull { it.employeeId == user.staffId }?.displayDepartmentName
+        val roles = user.effectiveRoles
+        val today = LocalDate.now().toString()
+        return notices.filter { n ->
+            if (n.id in dismissedNoticeIds) return@filter false
+            val exp = n.expiresDateIso
+            val notExpired = exp.isNullOrBlank() || exp >= today
+            if (!notExpired) return@filter false
+            val aud = n.audienceTarget.trim()
+            when {
+                aud.equals("All employees", ignoreCase = true) || aud.isBlank() -> true
+                aud.startsWith("STAFF:", ignoreCase = true) ->
+                    aud.removePrefix("STAFF:").equals(user.staffId, ignoreCase = true)
+                aud.equals("Approvers", ignoreCase = true) ->
+                    UserRole.APPROVER in roles || UserRole.ADMIN in roles
+                aud.equals("Operators", ignoreCase = true) || aud.equals("Operators & Approvers", ignoreCase = true) ->
+                    UserRole.OPERATOR in roles || UserRole.APPROVER in roles || UserRole.ADMIN in roles
+                else ->
+                    empDept.equals(aud, ignoreCase = true) || UserRole.ADMIN in roles || UserRole.OPERATOR in roles
+            }
+        }
+    }
+}
 
 sealed interface ActionResult {
     data class Success(val message: String) : ActionResult
@@ -89,6 +126,7 @@ class PayrollRepository(
 ) {
     private val activePeriodIdFlow = MutableStateFlow("2026-12")
     private val currentUserIdFlow = MutableStateFlow<String?>(null)
+    private val noticeRefreshFlow = MutableStateFlow(0L)
     private val timeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm")
     private val deviceId: String = crypto.getOrCreateDeviceId()
 
@@ -121,29 +159,32 @@ class PayrollRepository(
     ) { core, secondary -> core to secondary }
         .combine(
             combine(
+                realm.query<NoticeRealm>().asFlow().map { it.list },
+                realm.query<ComplianceRuleRealm>().asFlow().map { it.list },
+                realm.query<AppPreferencesRealm>("id == 1").asFlow().map { it.list.firstOrNull() },
+                realm.query<ImportBatchRealm>().sort("uploadedAtIso", Sort.DESCENDING).asFlow().map { it.list },
+                combine(activePeriodIdFlow, currentUserIdFlow, noticeRefreshFlow) { pid, uid, _ -> pid to uid }
+            ) { notices, rulesList, prefs, batches, ids ->
+                TertiaryDbBundle(notices, rulesList, prefs, batches, ids.first, ids.second)
+            }
+        ) { pair, tert -> Triple(pair.first, pair.second, tert) }
+        .combine(
+            combine(
+                realm.query<DepartmentRealm>().sort("code", Sort.ASCENDING).asFlow().map { it.list },
+                realm.query<DesignationRealm>().sort("name", Sort.ASCENDING).asFlow().map { it.list },
+                realm.query<EmploymentCategoryRealm>().sort("name", Sort.ASCENDING).asFlow().map { it.list },
                 combine(
-                    realm.query<NoticeRealm>().asFlow().map { it.list },
-                    realm.query<ComplianceRuleRealm>().asFlow().map { it.list.firstOrNull() },
-                    realm.query<AppPreferencesRealm>("id == 1").asFlow().map { it.list.firstOrNull() },
-                    realm.query<ImportBatchRealm>().sort("uploadedAtIso", Sort.DESCENDING).asFlow().map { it.list },
-                    combine(activePeriodIdFlow, currentUserIdFlow) { pid, uid -> pid to uid }
-                ) { notices, rules, prefs, batches, ids ->
-                    TertiaryDbBundle(notices, rules, prefs, batches, ids.first, ids.second)
-                },
+                    realm.query<AttendanceDayRealm>().sort("workDateIso", Sort.ASCENDING).asFlow().map { it.list },
+                    realm.query<AttendanceCorrectionRealm>().sort("id", Sort.DESCENDING).asFlow().map { it.list }
+                ) { cal, corr -> cal to corr },
                 combine(
-                    realm.query<AttendanceDayRealm>().asFlow().map { it.list },
-                    realm.query<AttendanceCorrectionRealm>().sort("id", Sort.DESCENDING).asFlow().map { it.list },
-                    realm.query<EmployeeReviewRealm>().asFlow().map { it.list },
-                    realm.query<DepartmentMetaRealm>().sort("code", Sort.ASCENDING).asFlow().map { it.list },
-                    combine(
-                        realm.query<ExportHistoryRealm>().sort("id", Sort.DESCENDING).asFlow().map { it.list },
-                        realm.query<RecognitionRealm>().sort("id", Sort.DESCENDING).asFlow().map { it.list }
-                    ) { exps, recs -> exps to recs }
-                ) { days, corrs, revs, depts, expRecs ->
-                    QuaternaryDbBundle(days, corrs, revs, depts, expRecs.first, expRecs.second)
-                }
-            ) { tert, quat -> tert to quat }
-        ) { (core, sec), (tert, quat) ->
+                    realm.query<RecognitionRealm>().sort("id", Sort.DESCENDING).asFlow().map { it.list },
+                    realm.query<ExportJobRealm>().sort("sortOrder", Sort.DESCENDING).asFlow().map { it.list }
+                ) { rec, exp -> rec to exp }
+            ) { depts, desigs, cats, attPair, miscPair ->
+                Phase2DbBundle(depts, desigs, cats, attPair.first, attPair.second, miscPair.first, miscPair.second)
+            }
+        ) { (core, sec, tert), p2 ->
             val employees = core.employees.map { it.toDomain() }
             val empById = employees.associateBy { it.employeeId }
             val defaultAvatar = employees.firstOrNull()?.avatar ?: CityCareSeedData.employees.first().avatar
@@ -151,18 +192,31 @@ class PayrollRepository(
             val users = sec.users.map { u ->
                 val emp = empById[u.staffId]
                 val avatar = emp?.avatar ?: defaultAvatar
+                val primaryRole = runCatching { UserRole.valueOf(u.roleName) }.getOrDefault(UserRole.EMPLOYEE)
+                val parsedRoles = u.rolesCsv.split(",")
+                    .mapNotNull { token -> runCatching { UserRole.valueOf(token.trim()) }.getOrNull() }
+                    .toSet()
+                    .ifEmpty { setOf(primaryRole) }
+                val activeRole = runCatching { UserRole.valueOf(u.activeRoleName) }
+                    .getOrNull()
+                    ?.takeIf { it in parsedRoles }
+                    ?: primaryRole
+                val devices = decodeDevices(u.devicesEncoded, u.deviceLabel, deviceId)
                 UserAccount(
                     userId = u.userId,
                     staffId = u.staffId,
                     fullName = u.fullName,
-                    role = UserRole.valueOf(u.roleName),
+                    role = primaryRole,
                     deviceLabel = u.deviceLabel,
                     sessionRevoked = u.sessionRevoked,
                     avatar = avatar,
                     email = u.email.ifBlank { emp?.email ?: "${u.staffId.lowercase()}@citycare.hospital" },
                     phone = u.phone.ifBlank { emp?.phone ?: "" },
                     photoPath = u.photoPath ?: emp?.photoPath,
-                    barcodeCode = emp?.barcodeCode ?: "CC-${u.staffId}"
+                    barcodeCode = emp?.barcodeCode ?: "CC-${u.staffId}",
+                    roles = parsedRoles,
+                    activeRole = activeRole,
+                    registeredDevices = devices
                 )
             }
 
@@ -179,7 +233,21 @@ class PayrollRepository(
             val activeRun = runs.firstOrNull { it.periodId == activePeriod.periodId }
                 ?: CityCareSeedData.decemberRun
 
-            val rules = tert.rules?.toDomain() ?: CityCareSeedData.defaultRules
+            val allRules = tert.rulesList
+                .map { it.toDomain() }
+                .sortedWith(
+                    compareBy<ComplianceRuleSet>(
+                        { it.effectiveFrom },
+                        { parseRuleRevisionOrder(it.version) },
+                        { it.version }
+                    )
+                )
+            val rules = allRules.lastOrNull() ?: CityCareSeedData.defaultRules
+            val runRules = if (activeRun.state == PayrollRunState.FINALIZED_LOCKED || activeRun.state == PayrollRunState.APPROVED) {
+                allRules.firstOrNull { it.version == activeRun.ruleVersion } ?: rules
+            } else {
+                rules
+            }
             val periodInputs = core.inputs
                 .map { it.toDomain() }
                 .filter { it.periodId == activePeriod.periodId }
@@ -205,10 +273,10 @@ class PayrollRepository(
             val summary = PayrollCalculationEngine.calculateRun(
                 period = activePeriod,
                 run = activeRun,
-                employees = employees.filter { !it.archived },
+                employees = employees,
                 inputsByEmployeeId = periodInputs,
                 approvedArrearsByEmployeeId = readyArrearsByEmp,
-                rules = rules
+                rules = runRules
             )
 
             val allPayslips = sec.payslips.map { it.toDomain() }
@@ -251,7 +319,15 @@ class PayrollRepository(
                     statusTag = n.statusTag,
                     isActionNeeded = n.isActionNeeded,
                     isRead = n.isRead,
-                    targetRoute = n.targetRoute
+                    targetRoute = n.targetRoute,
+                    body = n.body.ifBlank { n.subtitle },
+                    priority = runCatching { NoticePriority.valueOf(n.priorityName) }.getOrDefault(NoticePriority.NORMAL),
+                    audienceTarget = n.audienceTarget.ifBlank { "All employees" },
+                    publishDateIso = n.publishDateIso.ifBlank { "2026-12-16" },
+                    expiresDateIso = n.expiresDateIso,
+                    requiresAck = n.requiresAck,
+                    acknowledgedByStaffIds = n.acknowledgedByCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet(),
+                    createdBy = n.createdBy.ifBlank { "System" }
                 )
             }
 
@@ -266,7 +342,8 @@ class PayrollRepository(
                     notifyPayslips = prefEntity.notifyPayslips,
                     offlineModeSimulated = prefEntity.offlineModeSimulated,
                     pendingSyncCount = prefEntity.pendingSyncCount,
-                    syncStatusName = prefEntity.syncStatusName
+                    syncStatusName = prefEntity.syncStatusName,
+                    reducedMotionOverride = prefEntity.reducedMotionOverride
                 )
             } else {
                 AppPreferencesState()
@@ -301,30 +378,22 @@ class PayrollRepository(
                 payQuestions = questions,
                 users = users,
                 auditEvents = auditEvents,
-                notices = tert.notices.map { n ->
-                    AppNoticeRecord(
-                        id = n.id,
-                        title = n.title,
-                        subtitle = n.subtitle,
-                        statusTag = n.statusTag,
-                        isActionNeeded = n.isActionNeeded,
-                        isRead = n.isRead,
-                        targetRoute = n.targetRoute,
-                        priority = runCatching { NoticePriority.valueOf(n.priorityName) }.getOrDefault(NoticePriority.NORMAL),
-                        requiresAck = n.requiresAck,
-                        acknowledged = n.acknowledged
-                    )
-                },
+                notices = notices,
                 rules = rules,
                 preferences = prefState,
                 committedImportHashes = tert.batches.map { it.contentHash }.toSet(),
                 importBatches = batches,
-                attendanceDays = quat.attendanceDays.map { it.toDomain() },
-                attendanceCorrections = quat.attendanceCorrections.map { it.toDomain() },
-                employeeReviews = quat.employeeReviews.map { it.toDomain() },
-                departmentMeta = quat.departmentMeta.map { it.toDomain() },
-                exportHistory = quat.exportHistory.map { it.toDomain() },
-                recognitions = quat.recognitions.map { it.toDomain() }
+                departments = p2.departments.map { it.toDomain() },
+                designations = p2.designations.map { it.toDomain() },
+                categories = p2.categories.map { it.toDomain() },
+                attendanceDays = p2.attendanceDays.map { it.toDomain() },
+                attendanceCorrections = p2.corrections.map { it.toDomain() },
+                recognitions = p2.recognitions.map { it.toDomain() },
+                exportHistory = p2.exports.map { it.toDomain() },
+                calculationAuditFindings = PayrollCalculationEngine.auditFindingsInventory(),
+                dismissedNoticeIds = currentUser?.let {
+                    PayStripNotificationHelper.getDismissedNoticeIds(context, it.staffId)
+                } ?: emptySet()
             )
         }
 
@@ -362,24 +431,85 @@ class PayrollRepository(
             return ActionResult.Failure("Incorrect staff ID or password.")
         }
 
-        val role = UserRole.valueOf(user.roleName)
+        val primaryRole = UserRole.valueOf(user.roleName)
+        val parsedRoles = user.rolesCsv.split(",")
+            .mapNotNull { runCatching { UserRole.valueOf(it.trim()) }.getOrNull() }
+            .toSet()
+            .ifEmpty { setOf(primaryRole) }
+        val activeRole = runCatching { UserRole.valueOf(user.activeRoleName) }
+            .getOrNull()
+            ?.takeIf { it in parsedRoles }
+            ?: primaryRole
+        val buildDeviceLabel = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim()
         realm.write {
             findLatest(user)?.apply {
                 failedAttempts = 0
-                deviceLabel = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim()
+                deviceLabel = buildDeviceLabel
+                if (activeRoleName.isBlank()) activeRoleName = activeRole.name
+                if (rolesCsv.isBlank()) rolesCsv = parsedRoles.joinToString(",") { it.name }
+                if (devicesEncoded.isBlank()) {
+                    devicesEncoded = "DEV-${user.staffId.takeLast(4)}|$buildDeviceLabel|$buildDeviceLabel — CityCare Terminal|Active now|true"
+                }
             }
         }
-        crypto.saveSession(user.userId, role)
+        crypto.saveSession(user.userId, activeRole)
         currentUserIdFlow.value = user.userId
         recordAudit(
             actorName = user.fullName,
-            actionTitle = "Signed in (${role.label})",
+            actionTitle = "Signed in (${activeRole.label})",
             periodLabel = "System",
             referenceId = user.staffId,
             category = AuditCategory.ACCESS,
             detailNote = "Signed in on device $deviceId"
         )
-        return ActionResult.Success(role.name)
+        return ActionResult.Success(activeRole.name)
+    }
+
+    suspend fun switchActiveRole(snapshot: PayrollAppSnapshot, targetRole: UserRole): ActionResult {
+        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
+        if (targetRole !in actor.effectiveRoles) {
+            return ActionResult.Failure("You are not assigned the ${targetRole.label} role.")
+        }
+        val user = realm.query<UserAccountRealm>("userId == $0", actor.userId).first().find()
+            ?: return ActionResult.Failure("Account not found.")
+        realm.write {
+            findLatest(user)?.activeRoleName = targetRole.name
+        }
+        crypto.saveSession(actor.userId, targetRole)
+        recordAudit(
+            actorName = actor.fullName,
+            actionTitle = "Switched workspace role to ${targetRole.label}",
+            periodLabel = "Account",
+            referenceId = actor.staffId,
+            category = AuditCategory.ACCESS,
+            detailNote = "Assigned roles: ${actor.rolesSummary}"
+        )
+        return ActionResult.Success("Viewing app as ${targetRole.label}.")
+    }
+
+    suspend fun signOutSpecificDevice(snapshot: PayrollAppSnapshot, targetDeviceId: String): ActionResult {
+        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
+        val targetDevice = actor.registeredDevices.firstOrNull { it.deviceId == targetDeviceId }
+            ?: return ActionResult.Failure("Device not found.")
+        if (targetDevice.isCurrentDevice) {
+            signOut()
+            return ActionResult.Success("Signed out of current device.")
+        }
+        val remaining = actor.registeredDevices.filterNot { it.deviceId == targetDeviceId }
+        val user = realm.query<UserAccountRealm>("userId == $0", actor.userId).first().find()
+            ?: return ActionResult.Failure("User not found.")
+        realm.write {
+            findLatest(user)?.devicesEncoded = encodeDevices(remaining)
+        }
+        recordAudit(
+            actorName = actor.fullName,
+            actionTitle = "Signed out device ${targetDevice.shortLabel}",
+            periodLabel = "Security",
+            referenceId = targetDevice.deviceId,
+            category = AuditCategory.ACCESS,
+            detailNote = targetDevice.fullDescription
+        )
+        return ActionResult.Success("Signed out ${targetDevice.shortLabel}.")
     }
 
     suspend fun activateStaffAccount(staffIdInput: String, password: String): ActionResult {
@@ -405,7 +535,10 @@ class PayrollRepository(
                 staffId = cleanId
                 fullName = emp.fullName
                 roleName = UserRole.EMPLOYEE.name
+                rolesCsv = UserRole.EMPLOYEE.name
+                activeRoleName = UserRole.EMPLOYEE.name
                 deviceLabel = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim()
+                devicesEncoded = "$deviceId|$deviceLabel|$deviceLabel (Activated on phone)|Active now|true"
                 sessionRevoked = false
                 email = emp.email
                 phone = emp.phone
@@ -477,24 +610,23 @@ class PayrollRepository(
         val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
         val trimmedName = fullName.trim()
         val trimmedEmail = email.trim()
-        val trimmedPhone = phone.trim()
-        if (trimmedName.isEmpty()) return ActionResult.Failure("Name cannot be blank.")
-        if (trimmedEmail.isNotEmpty() && !trimmedEmail.contains("@")) {
-            return ActionResult.Failure("Enter a valid email address.")
-        }
+        val trimmedPhone = InputValidationEngine.normalizePhone(phone)
+        val identityRes = InputValidationEngine.validateEmployeeIdentityFields(
+            fullName = trimmedName,
+            email = trimmedEmail,
+            phone = trimmedPhone
+        )
+        if (identityRes is ValidationResult.Invalid) return ActionResult.Failure(identityRes.message)
 
         var savedPhotoPath: String? = if (clearPhoto) null else actor.photoPath
         if (pickedImageUri != null) {
             savedPhotoPath = withContext(Dispatchers.IO) {
-                runCatching {
-                    val dir = File(context.filesDir, "avatars").apply { mkdirs() }
-                    val dest = File(dir, "${actor.staffId}_${System.currentTimeMillis()}.jpg")
-                    context.contentResolver.openInputStream(pickedImageUri)?.use { input ->
-                        dest.outputStream().use { out -> input.copyTo(out) }
-                    }
-                    dest.absolutePath
-                }.getOrNull()
-            } ?: return ActionResult.Failure("Could not save selected photo.")
+                decodeAndSaveAvatar(context, actor.staffId, pickedImageUri)
+            } ?: return ActionResult.Failure("Unsupported or unreadable image file. Choose a valid JPG or PNG photo.")
+        }
+
+        if ((clearPhoto || pickedImageUri != null) && !actor.photoPath.isNullOrBlank() && actor.photoPath != savedPhotoPath) {
+            runCatching { File(actor.photoPath!!).delete() }
         }
 
         val userObj = realm.query<UserAccountRealm>("userId == $0", actor.userId).first().find()
@@ -550,11 +682,16 @@ class PayrollRepository(
         } else {
             Permission.ENTER_MANUAL_INPUTS
         }
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, perm, "save payroll input") }
+        runCatching { RolePermissionPolicy.requirePermission(actor, perm, "save payroll input") }
             .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
 
         PayrollLifecycleStateMachine.ensureEditable(snapshot.activeRun)?.let {
             return ActionResult.Failure(it)
+        }
+
+        val emp = snapshot.employees.firstOrNull { it.employeeId == employeeId }
+        if (emp?.isArchived == true) {
+            return ActionResult.Failure("${emp.fullName} is archived. Reactivate before saving payroll inputs.")
         }
 
         val validation = InputValidationEngine.validateManualOrAttendanceInput(
@@ -602,6 +739,8 @@ class PayrollRepository(
         realm.write {
             copyToRealm(PayrollInputRealm.fromDomain(input), UpdatePolicy.ALL)
         }
+        syncAttendanceDaysFromInput(input, snapshot.activePeriod, actor.fullName)
+        markRunContributor(snapshot.activeRun.runId, actor.userId)
         markSyncQueuedIfOffline(snapshot.preferences)
         recordAudit(
             actorName = actor.fullName,
@@ -642,7 +781,7 @@ class PayrollRepository(
         preview: ImportBatchPreview
     ): ActionResult {
         val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.IMPORT_FILES, "import file") }
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.IMPORT_FILES, "import file") }
             .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
 
         PayrollLifecycleStateMachine.ensureEditable(snapshot.activeRun)?.let {
@@ -692,6 +831,8 @@ class PayrollRepository(
                 uploadedAtIso = LocalDateTime.now().toString()
             }, UpdatePolicy.ALL)
         }
+        inputs.forEach { syncAttendanceDaysFromInput(it, snapshot.activePeriod, actor.fullName) }
+        markRunContributor(snapshot.activeRun.runId, actor.userId)
         markSyncQueuedIfOffline(snapshot.preferences)
         recordAudit(
             actorName = actor.fullName,
@@ -721,14 +862,16 @@ class PayrollRepository(
         allowancesRaw: String
     ): ActionResult {
         val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.EDIT_EMPLOYEE_PAYROLL, "add employee") }
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.EDIT_EMPLOYEE_PAYROLL, "add employee") }
             .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
 
         val check = InputValidationEngine.validateNewEmployee(
             fullName = fullName,
             employeeId = employeeId,
             basicSalaryRaw = basicSalaryRaw,
-            existingEmployeeIds = snapshot.employees.map { it.employeeId }.toSet()
+            existingEmployeeIds = snapshot.employees.map { it.employeeId }.toSet(),
+            email = email,
+            phone = phone
         )
         if (check is ValidationResult.Invalid) return ActionResult.Failure(check.message)
 
@@ -745,6 +888,9 @@ class PayrollRepository(
         val templateAvatar = snapshot.employees.firstOrNull { it.department == department }?.avatar
             ?: snapshot.employees.first().avatar
 
+        val deptMaster = snapshot.departments.firstOrNull {
+            it.name.equals(department.displayName, ignoreCase = true)
+        }
         val newEmp = EmployeePayrollProfile(
             employeeId = normId,
             fullName = fullName.trim(),
@@ -753,7 +899,7 @@ class PayrollRepository(
             designation = designation.ifBlank { "Staff" },
             category = category,
             email = email.ifBlank { "${normId.lowercase()}@citycare.hospital" },
-            phone = phone.ifBlank { "+91 98250 10${normId.takeLast(2)}" },
+            phone = InputValidationEngine.normalizePhone(phone).ifBlank { "+91 98250 10${normId.takeLast(2)}" },
             barcodeCode = "CC-$normId",
             maskedBankAccount = maskedBank,
             hasBankAccount = hasBank,
@@ -762,7 +908,9 @@ class PayrollRepository(
             basicSalary = basic,
             allowances = allow,
             effectiveFrom = LocalDate.now(),
-            avatar = templateAvatar
+            avatar = templateAvatar,
+            departmentNameOverride = deptMaster?.name ?: department.displayName,
+            departmentCode = deptMaster?.code ?: department.defaultCode
         )
         realm.write {
             copyToRealm(EmployeeRealm.fromDomain(newEmp), UpdatePolicy.ALL)
@@ -790,9 +938,10 @@ class PayrollRepository(
         category: EmploymentCategory
     ): ActionResult {
         val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.EDIT_EMPLOYEE_PAYROLL, "edit employee") }
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.EDIT_EMPLOYEE_PAYROLL, "edit employee") }
             .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
-        if (fullName.trim().isEmpty()) return ActionResult.Failure("Full name is required.")
+        val checkRes = InputValidationEngine.validateEmployeeIdentityFields(fullName, email, phone)
+        if (checkRes is ValidationResult.Invalid) return ActionResult.Failure(checkRes.message)
 
         val emp = realm.query<EmployeeRealm>("employeeId == $0", employeeId).first().find()
             ?: return ActionResult.Failure("Employee not found.")
@@ -802,8 +951,9 @@ class PayrollRepository(
                 this.fullName = fullName.trim()
                 this.firstName = fullName.trim().split(" ").first()
                 this.email = email.trim()
-                this.phone = phone.trim()
-                this.departmentName = department.name
+                this.phone = InputValidationEngine.normalizePhone(phone)
+                this.departmentName = department.displayName
+                this.departmentCode = department.defaultCode
                 this.designation = designation.trim().ifEmpty { "Staff" }
                 this.categoryName = category.name
             }
@@ -826,7 +976,7 @@ class PayrollRepository(
         last4Digits: String
     ): ActionResult {
         val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.EDIT_EMPLOYEE_PAYROLL, "update bank") }
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.EDIT_EMPLOYEE_PAYROLL, "update bank") }
             .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
         val clean = last4Digits.filter { it.isDigit() }
         if (clean.length != 4) return ActionResult.Failure("Enter the last 4 digits of the bank account.")
@@ -862,7 +1012,7 @@ class PayrollRepository(
         effectiveFrom: LocalDate?
     ): ActionResult {
         val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.EDIT_SALARY_STRUCTURES, "revise salary") }
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.EDIT_SALARY_STRUCTURES, "revise salary") }
             .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
 
         val check = InputValidationEngine.validateSalaryRevision(newAmountRaw, effectiveFrom)
@@ -920,7 +1070,7 @@ class PayrollRepository(
         proposedNote: String
     ): ActionResult {
         val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.REVIEW_EXCEPTIONS, "resolve exception") }
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.REVIEW_EXCEPTIONS, "resolve exception") }
             .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
 
         PayrollLifecycleStateMachine.ensureEditable(snapshot.activeRun)?.let {
@@ -944,6 +1094,7 @@ class PayrollRepository(
         realm.write {
             copyToRealm(PayrollInputRealm.fromDomain(updated), UpdatePolicy.ALL)
         }
+        markRunContributor(snapshot.activeRun.runId, actor.userId)
         markSyncQueuedIfOffline(snapshot.preferences)
         recordAudit(
             actorName = actor.fullName,
@@ -956,24 +1107,56 @@ class PayrollRepository(
         return ActionResult.Success("Exception cleared for $employeeId.")
     }
 
-    suspend fun createNewPayrollRun(snapshot: PayrollAppSnapshot, periodChoice: String): ActionResult {
+    suspend fun createNewPayrollRun(
+        snapshot: PayrollAppSnapshot,
+        year: Int,
+        month: Int,
+        prefillBaselineAttendance: Boolean = true
+    ): ActionResult {
         val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.CALCULATE_PAYROLL, "create run") }
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.CALCULATE_PAYROLL, "create run") }
             .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
 
-        if (periodChoice == "dup" || snapshot.periods.any { it.periodId == "2027-01" && periodChoice == "2027-01" }) {
-            val label = if (periodChoice == "dup") "December 2026" else "January 2027"
-            return ActionResult.Failure("A $label run already exists. Open it from Payroll.")
+        val check = InputValidationEngine.validateNewPayPeriod(year, month, snapshot.periods)
+        if (check is ValidationResult.Invalid) {
+            return ActionResult.Failure(check.message)
         }
 
-        val jan = CityCareSeedData.januaryPeriod
+        val period = InputValidationEngine.buildDynamicPayPeriod(year, month, snapshot.rules.cutoffDay)
+        val runId = "RUN-${period.periodId}"
+        val nowTs = LocalDateTime.now()
+        val activeStaff = snapshot.employees.filter { !it.isArchived && !it.joinedDate.isAfter(period.endDate) }
+        val baselineInputs = if (prefillBaselineAttendance) {
+            activeStaff.map { emp ->
+                PayrollInput(
+                    id = "INP-${period.periodId}-${emp.employeeId}",
+                    employeeId = emp.employeeId,
+                    periodId = period.periodId,
+                    payableDays = period.totalDays,
+                    paidLeaveDays = 0,
+                    unpaidLeaveDays = 0,
+                    overtimeHours = 0,
+                    extraAllowance = BigDecimal.ZERO,
+                    extraDeduction = BigDecimal.ZERO,
+                    sourceMethod = InputSourceMethod.MANUAL,
+                    sourceRef = "Period initialization",
+                    reasonNote = "Baseline monthly attendance (${period.totalDays} days)",
+                    createdBy = actor.fullName,
+                    createdAt = nowTs,
+                    status = InputStatus.APPROVED
+                )
+            }
+        } else {
+            emptyList()
+        }
+
         realm.write {
-            copyToRealm(PayPeriodRealm.fromDomain(jan), UpdatePolicy.ALL)
+            copyToRealm(PayPeriodRealm.fromDomain(period), UpdatePolicy.ALL)
             copyToRealm(
                 PayrollRunRealm.fromDomain(
                     PayrollRunRecord(
-                        runId = "RUN-2027-01",
-                        periodId = jan.periodId,
+                        runId = runId,
+                        periodId = period.periodId,
                         state = PayrollRunState.DRAFT,
                         preparedById = actor.userId,
                         preparedByName = actor.fullName,
@@ -988,17 +1171,18 @@ class PayrollRepository(
                 ),
                 UpdatePolicy.ALL
             )
+            baselineInputs.forEach { copyToRealm(PayrollInputRealm.fromDomain(it), UpdatePolicy.ALL) }
         }
-        activePeriodIdFlow.value = jan.periodId
+        activePeriodIdFlow.value = period.periodId
         recordAudit(
             actorName = actor.fullName,
-            actionTitle = "Created draft run for January 2027",
-            periodLabel = jan.label,
-            referenceId = "RUN-2027-01",
+            actionTitle = "Created draft run for ${period.label}",
+            periodLabel = period.label,
+            referenceId = runId,
             category = AuditCategory.PAYROLL,
-            detailNote = "Regular monthly draft"
+            detailNote = "${period.totalDays} days; cutoff ${period.cutoffDay}th; baseline=${baselineInputs.size} staff"
         )
-        return ActionResult.Success("Draft created for January 2027.")
+        return ActionResult.Success("Draft created for ${period.label} (${period.totalDays} days).")
     }
 
     fun selectActivePeriod(periodId: String) {
@@ -1010,7 +1194,17 @@ class PayrollRepository(
         return when (val out = PayrollLifecycleStateMachine.submitForApproval(snapshot.activeRun, snapshot.activeSummary, actor)) {
             is TransitionOutcome.Rejected -> ActionResult.Failure(out.reason)
             is TransitionOutcome.Success -> {
-                realm.write { copyToRealm(PayrollRunRealm.fromDomain(out.updatedRun), UpdatePolicy.ALL) }
+                val pinnedRun = out.updatedRun.copy(ruleVersion = snapshot.rules.version)
+                realm.write { copyToRealm(PayrollRunRealm.fromDomain(pinnedRun), UpdatePolicy.ALL) }
+                emitSystemNotice(
+                    title = "${snapshot.activePeriod.label} run submitted for approval",
+                    subtitle = "Prepared by ${actor.fullName} • ${snapshot.activeSummary.includedCount} staff ready",
+                    audienceTarget = "Approvers",
+                    targetRoute = "approve",
+                    priority = NoticePriority.URGENT,
+                    statusTag = "Pending",
+                    createdBy = actor.fullName
+                )
                 recordAudit(
                     actorName = actor.fullName,
                     actionTitle = "Submitted ${snapshot.activePeriod.label} for approval",
@@ -1038,7 +1232,17 @@ class PayrollRepository(
         ) {
             is TransitionOutcome.Rejected -> ActionResult.Failure(out.reason)
             is TransitionOutcome.Success -> {
-                realm.write { copyToRealm(PayrollRunRealm.fromDomain(out.updatedRun), UpdatePolicy.ALL) }
+                val pinnedRun = out.updatedRun.copy(ruleVersion = snapshot.rules.version)
+                realm.write { copyToRealm(PayrollRunRealm.fromDomain(pinnedRun), UpdatePolicy.ALL) }
+                emitSystemNotice(
+                    title = "${snapshot.activePeriod.label} payroll approved",
+                    subtitle = "Approved by ${actor.fullName}. Ready to finalize and lock.",
+                    audienceTarget = "Operators & Approvers",
+                    targetRoute = "finalize",
+                    priority = NoticePriority.IMPORTANT,
+                    statusTag = "Approved",
+                    createdBy = actor.fullName
+                )
                 recordAudit(
                     actorName = actor.fullName,
                     actionTitle = "Approved payroll",
@@ -1065,7 +1269,17 @@ class PayrollRepository(
         ) {
             is TransitionOutcome.Rejected -> ActionResult.Failure(out.reason)
             is TransitionOutcome.Success -> {
-                realm.write { copyToRealm(PayrollRunRealm.fromDomain(out.updatedRun), UpdatePolicy.ALL) }
+                val pinnedRun = out.updatedRun.copy(ruleVersion = snapshot.rules.version)
+                realm.write { copyToRealm(PayrollRunRealm.fromDomain(pinnedRun), UpdatePolicy.ALL) }
+                emitSystemNotice(
+                    title = "${snapshot.activePeriod.label} run returned for edits",
+                    subtitle = "Reason from ${actor.fullName}: ${reason.trim()}",
+                    audienceTarget = "Operators & Approvers",
+                    targetRoute = "payroll_run",
+                    priority = NoticePriority.URGENT,
+                    statusTag = "Blocked",
+                    createdBy = actor.fullName
+                )
                 recordAudit(
                     actorName = actor.fullName,
                     actionTitle = "Sent payroll run back for correction",
@@ -1124,10 +1338,20 @@ class PayrollRepository(
                             auditRef = out.updatedRun.auditRef ?: "PS-FIN"
                         )
                     }
+                val lockedRun = out.updatedRun.copy(ruleVersion = snapshot.rules.version)
                 realm.write {
-                    copyToRealm(PayrollRunRealm.fromDomain(out.updatedRun), UpdatePolicy.ALL)
+                    copyToRealm(PayrollRunRealm.fromDomain(lockedRun), UpdatePolicy.ALL)
                     lockedSlips.forEach { copyToRealm(PayslipRealm.fromDomain(it), UpdatePolicy.ALL) }
                 }
+                emitSystemNotice(
+                    title = "${snapshot.activePeriod.label} payslips released",
+                    subtitle = "${lockedSlips.size} finalized payslips are now ready under My Pay.",
+                    audienceTarget = "All employees",
+                    targetRoute = "my_payslips",
+                    priority = NoticePriority.IMPORTANT,
+                    statusTag = "Released",
+                    createdBy = actor.fullName
+                )
                 recordAudit(
                     actorName = actor.fullName,
                     actionTitle = "Finalized and locked ${snapshot.activePeriod.label}",
@@ -1143,7 +1367,7 @@ class PayrollRepository(
 
     suspend fun markPeriodPaid(snapshot: PayrollAppSnapshot, periodId: String, batchRef: String): ActionResult {
         val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.VIEW_EMPLOYEE_PAYROLL, "record payment") }
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.VIEW_EMPLOYEE_PAYROLL, "record payment") }
             .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
         val cleanRef = batchRef.trim()
         if (cleanRef.isEmpty()) return ActionResult.Failure("Enter a bank payment batch reference.")
@@ -1179,7 +1403,7 @@ class PayrollRepository(
         reason: String
     ): ActionResult {
         val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.MANAGE_ARREARS, "add arrears") }
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.MANAGE_ARREARS, "add arrears") }
             .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
         val amt = MoneyFormatter.ofString(amountRaw)
         if (amt == null || amt <= BigDecimal.ZERO || reason.trim().isEmpty()) {
@@ -1199,6 +1423,16 @@ class PayrollRepository(
                 this.statusName = EmployeeReadiness.PENDING.name
             }, UpdatePolicy.ALL)
         }
+        markRunContributor(snapshot.activeRun.runId, actor.userId)
+        emitSystemNotice(
+            title = "Arrears adjustment awaits approval",
+            subtitle = "${emp.fullName} (${MoneyFormatter.formatInr(amt)}): ${reason.trim()}",
+            audienceTarget = "Approvers",
+            targetRoute = "arrears",
+            priority = NoticePriority.IMPORTANT,
+            statusTag = "Pending",
+            createdBy = actor.fullName
+        )
         recordAudit(
             actorName = actor.fullName,
             actionTitle = "Created arrears adjustment for ${emp.fullName}",
@@ -1212,7 +1446,7 @@ class PayrollRepository(
 
     suspend fun approveArrearsAdjustment(snapshot: PayrollAppSnapshot, arrearsId: String): ActionResult {
         val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.APPROVE_PAYROLL, "approve adjustment") }
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.APPROVE_PAYROLL, "approve adjustment") }
             .onFailure { return ActionResult.Failure(it.message ?: "Only an approver can approve arrears adjustments.") }
         val item = realm.query<ArrearsRealm>("id == $0", arrearsId).first().find()
             ?: return ActionResult.Failure("Adjustment not found.")
@@ -1251,12 +1485,29 @@ class PayrollRepository(
                 this.answered = false
             }, UpdatePolicy.ALL)
         }
+        emitSystemNotice(
+            title = "New pay query from ${actor.fullName}",
+            subtitle = "$issueTitle ($periodLabel): ${explanation.trim().take(90)}",
+            audienceTarget = "Operators & Approvers",
+            targetRoute = "pay_questions",
+            priority = NoticePriority.IMPORTANT,
+            statusTag = "Pending",
+            createdBy = actor.fullName
+        )
+        recordAudit(
+            actorName = actor.fullName,
+            actionTitle = "Submitted pay query ($issueTitle)",
+            periodLabel = periodLabel,
+            referenceId = id,
+            category = AuditCategory.PAYROLL,
+            detailNote = explanation.trim()
+        )
         return ActionResult.Success("Query $id for $periodLabel: open with payroll.")
     }
 
     suspend fun replyToPayQuestion(snapshot: PayrollAppSnapshot, queryId: String, reply: String): ActionResult {
         val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.ANSWER_PAY_QUESTIONS, "reply to pay question") }
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.ANSWER_PAY_QUESTIONS, "reply to pay question") }
             .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
         if (reply.trim().isEmpty()) return ActionResult.Failure("Write a reply before sending.")
         val q = realm.query<PayQuestionRealm>("id == $0", queryId).first().find()
@@ -1267,6 +1518,15 @@ class PayrollRepository(
                 this.answered = true
             }
         }
+        emitSystemNotice(
+            title = "Payroll replied to your query",
+            subtitle = "${q.issueTitle} (${q.periodLabel}): ${reply.trim().take(100)}",
+            audienceTarget = "STAFF:${q.employeeId}",
+            targetRoute = "my_payslips",
+            priority = NoticePriority.IMPORTANT,
+            statusTag = "Answered",
+            createdBy = actor.fullName
+        )
         recordAudit(
             actorName = actor.fullName,
             actionTitle = "Replied to ${q.employeeName}'s pay query",
@@ -1280,27 +1540,52 @@ class PayrollRepository(
 
     suspend fun updateUserRole(snapshot: PayrollAppSnapshot, userId: String, newRole: UserRole): ActionResult {
         val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.MANAGE_USERS_ROLES, "change role") }
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.MANAGE_USERS_ROLES, "change role") }
             .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
-        val target = realm.query<UserAccountRealm>("userId == $0", userId).first().find()
+        val targetAccount = snapshot.users.firstOrNull { it.userId == userId }
             ?: return ActionResult.Failure("User not found.")
-        realm.write {
-            findLatest(target)?.roleName = newRole.name
+        return updateUserRoles(snapshot, targetAccount.userId, setOf(newRole))
+    }
+
+    suspend fun updateUserRoles(
+        snapshot: PayrollAppSnapshot,
+        targetUserId: String,
+        newRoles: Set<UserRole>
+    ): ActionResult {
+        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
+        val targetAccount = snapshot.users.firstOrNull { it.userId == targetUserId }
+            ?: return ActionResult.Failure("User not found.")
+        RolePermissionPolicy.validateRoleAssignment(actor, targetAccount, newRoles)?.let {
+            return ActionResult.Failure(it)
         }
+        val target = realm.query<UserAccountRealm>("userId == $0", targetUserId).first().find()
+            ?: return ActionResult.Failure("User not found.")
+        val orderedRoles = newRoles.sortedBy { it.ordinal }
+        val primaryRole = orderedRoles.firstOrNull { it != UserRole.EMPLOYEE } ?: orderedRoles.first()
+        val nextActive = if (targetAccount.activeRole in newRoles) targetAccount.activeRole else primaryRole
+        val beforeSummary = targetAccount.rolesSummary
+        realm.write {
+            findLatest(target)?.apply {
+                roleName = primaryRole.name
+                rolesCsv = orderedRoles.joinToString(",") { it.name }
+                activeRoleName = nextActive.name
+            }
+        }
+        val afterSummary = orderedRoles.joinToString(" + ") { it.label }
         recordAudit(
             actorName = actor.fullName,
-            actionTitle = "Role changed: ${target.fullName} to ${newRole.label}",
+            actionTitle = "Roles changed: ${target.fullName}",
             periodLabel = "System",
             referenceId = target.userId,
             category = AuditCategory.ACCESS,
-            detailNote = "Updated by administrator"
+            detailNote = "Before: $beforeSummary -> After: $afterSummary"
         )
-        return ActionResult.Success("Role updated and recorded in audit log.")
+        return ActionResult.Success("Updated roles for ${target.fullName} ($afterSummary) and recorded in audit log.")
     }
 
     suspend fun inviteUser(snapshot: PayrollAppSnapshot, staffId: String, role: UserRole, tempPassword: String): ActionResult {
         val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.MANAGE_USERS_ROLES, "invite user") }
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.MANAGE_USERS_ROLES, "invite user") }
             .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
         val cleanId = staffId.trim().uppercase()
         if (cleanId.isEmpty()) return ActionResult.Failure("Enter a staff ID.")
@@ -1318,6 +1603,8 @@ class PayrollRepository(
                 this.staffId = cleanId
                 fullName = name
                 roleName = role.name
+                rolesCsv = role.name
+                activeRoleName = role.name
                 deviceLabel = "Pending first sign-in"
                 sessionRevoked = false
                 email = emp?.email ?: "${cleanId.lowercase()}@citycare.hospital"
@@ -1341,7 +1628,7 @@ class PayrollRepository(
 
     suspend fun revokeDevice(snapshot: PayrollAppSnapshot, targetUserId: String): ActionResult {
         val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.MANAGE_USERS_ROLES, "revoke device") }
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.MANAGE_USERS_ROLES, "revoke device") }
             .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
         val target = realm.query<UserAccountRealm>("userId == $0", targetUserId).first().find()
             ?: return ActionResult.Failure("User not found.")
@@ -1361,7 +1648,7 @@ class PayrollRepository(
 
     suspend fun restoreDevice(snapshot: PayrollAppSnapshot, targetUserId: String): ActionResult {
         val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.MANAGE_USERS_ROLES, "restore device") }
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.MANAGE_USERS_ROLES, "restore device") }
             .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
         val target = realm.query<UserAccountRealm>("userId == $0", targetUserId).first().find()
             ?: return ActionResult.Failure("User not found.")
@@ -1384,15 +1671,45 @@ class PayrollRepository(
 
     suspend fun savePayrollSettings(
         snapshot: PayrollAppSnapshot,
+        cutoffDayRaw: String,
+        pfFlatRaw: String,
+        ptFlatRaw: String,
+        overtimeRateRaw: String,
+        unpaidLeaveRateRaw: String,
         roundingMode: RoundingModeSetting,
         preparerMayApprove: Boolean
     ): ActionResult {
         val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.MANAGE_PAYROLL_SETTINGS, "update settings") }
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.MANAGE_PAYROLL_SETTINGS, "update settings") }
             .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
+
+        val parsed = when (
+            val check = InputValidationEngine.validatePayrollSettings(
+                cutoffDayRaw = cutoffDayRaw,
+                pfFlatRaw = pfFlatRaw,
+                ptFlatRaw = ptFlatRaw,
+                overtimeRateRaw = overtimeRateRaw,
+                unpaidLeaveRateRaw = unpaidLeaveRateRaw
+            )
+        ) {
+            is InputValidationEngine.PayrollSettingsValidation.Invalid -> return ActionResult.Failure(check.message)
+            is InputValidationEngine.PayrollSettingsValidation.Valid -> check.values
+        }
+
+        val existingVersions = realm.query<ComplianceRuleRealm>().find().map { it.version }
+        val nextRev = existingVersions.maxOfOrNull { parseRuleRevisionOrder(it) }?.plus(1)?.coerceAtLeast(1) ?: 1
+        val nextVersion = "RULE-2027-${nextRev.toString().padStart(2, '0')}"
+        val today = LocalDate.now()
+        val effectiveDate = if (today.isAfter(snapshot.rules.effectiveFrom)) today else snapshot.rules.effectiveFrom.plusDays(1)
+
         val updated = snapshot.rules.copy(
-            version = "RULE-2027-01",
-            effectiveFrom = LocalDate.of(2027, 1, 1),
+            version = nextVersion,
+            effectiveFrom = effectiveDate,
+            cutoffDay = parsed.cutoffDay,
+            pfFlatAmount = parsed.pfFlatAmount,
+            ptFlatAmount = parsed.ptFlatAmount,
+            overtimeHourlyRate = parsed.overtimeHourlyRate,
+            unpaidLeaveDailyRate = parsed.unpaidLeaveDailyRate,
             roundingMode = roundingMode,
             preparerMayApprove = preparerMayApprove
         )
@@ -1401,13 +1718,16 @@ class PayrollRepository(
         }
         recordAudit(
             actorName = actor.fullName,
-            actionTitle = "Updated payroll settings for January 2027",
-            periodLabel = "January 2027",
+            actionTitle = "Updated payroll settings ($nextVersion)",
+            periodLabel = "Future & draft runs",
             referenceId = updated.version,
             category = AuditCategory.PAYROLL,
-            detailNote = "Rounding: ${roundingMode.displayName}; Preparer approve: $preparerMayApprove"
+            detailNote = "Cutoff=${parsed.cutoffDay}th; PF=${MoneyFormatter.formatInr(parsed.pfFlatAmount)}; " +
+                "PT=${MoneyFormatter.formatInr(parsed.ptFlatAmount)}; OT=${MoneyFormatter.formatInr(parsed.overtimeHourlyRate)}/hr; " +
+                "Leave=${MoneyFormatter.formatInr(parsed.unpaidLeaveDailyRate)}/day; Rounding=${roundingMode.displayName}; " +
+                "PreparerApprove=$preparerMayApprove"
         )
-        return ActionResult.Success("Saved for January 2027.")
+        return ActionResult.Success("Saved settings ($nextVersion). Applies to draft and future runs.")
     }
 
     suspend fun updatePreferences(transform: (AppPreferencesState) -> AppPreferencesState) {
@@ -1422,7 +1742,8 @@ class PayrollRepository(
                 notifyPayslips = current.notifyPayslips,
                 offlineModeSimulated = current.offlineModeSimulated,
                 pendingSyncCount = current.pendingSyncCount,
-                syncStatusName = current.syncStatusName
+                syncStatusName = current.syncStatusName,
+                reducedMotionOverride = current.reducedMotionOverride
             )
         } else {
             AppPreferencesState()
@@ -1440,6 +1761,7 @@ class PayrollRepository(
                 offlineModeSimulated = next.offlineModeSimulated
                 pendingSyncCount = next.pendingSyncCount
                 syncStatusName = next.syncStatusName
+                reducedMotionOverride = next.reducedMotionOverride
             }, UpdatePolicy.ALL)
         }
         if (!next.offlineModeSimulated && next.pendingSyncCount > 0) {
@@ -1463,25 +1785,22 @@ class PayrollRepository(
         }
     }
 
-    suspend fun acknowledgeNotice(snapshot: PayrollAppSnapshot, noticeId: String): ActionResult {
-        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        val entity = realm.query<NoticeRealm>("id == $0", noticeId).first().find()
-            ?: return ActionResult.Failure("Notice not found.")
-        realm.write {
-            findLatest(entity)?.apply {
-                isRead = true
-                acknowledged = true
+    suspend fun markNoticeRead(noticeId: String) {
+        val target = realm.query<NoticeRealm>("id == $0", noticeId).first().find() ?: return
+        if (!target.isRead) {
+            realm.write {
+                findLatest(target)?.isRead = true
             }
         }
-        recordAudit(
-            actorName = actor.fullName,
-            actionTitle = "Acknowledged notice: ${entity.title}",
-            periodLabel = snapshot.activePeriod.label,
-            referenceId = noticeId,
-            category = AuditCategory.ACCESS,
-            detailNote = "Read confirmation recorded"
-        )
-        return ActionResult.Success("Confirmed: ${entity.title}.")
+    }
+
+    fun clearReadNotices(snapshot: PayrollAppSnapshot) {
+        val staffId = snapshot.currentUser?.staffId ?: return
+        val readIds = snapshot.noticesForCurrentUser().filter { it.isRead }.map { it.id }
+        if (readIds.isNotEmpty()) {
+            PayStripNotificationHelper.dismissNoticeIds(context, staffId, readIds)
+            noticeRefreshFlow.value += 1L
+        }
     }
 
     suspend fun recordExportAudit(snapshot: PayrollAppSnapshot, what: String, ref: String) {
@@ -1494,6 +1813,838 @@ class PayrollRepository(
             category = AuditCategory.EXPORTS,
             detailNote = "Sensitive payroll file exported"
         )
+    }
+
+    // ==================== Phase 2: Approver Review & Flagging ====================
+
+    suspend fun markEmployeeReviewed(
+        snapshot: PayrollAppSnapshot,
+        employeeId: String,
+        reviewed: Boolean
+    ): ActionResult {
+        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.APPROVE_PAYROLL, "mark employee reviewed") }
+            .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
+        val runRealm = realm.query<PayrollRunRealm>("runId == $0", snapshot.activeRun.runId).first().find()
+            ?: return ActionResult.Failure("Payroll run not found.")
+        val nextSet = if (reviewed) {
+            snapshot.activeRun.reviewedEmployeeIds + employeeId
+        } else {
+            snapshot.activeRun.reviewedEmployeeIds - employeeId
+        }
+        realm.write {
+            findLatest(runRealm)?.reviewedEmployeeIdsCsv = nextSet.joinToString(",")
+        }
+        recordAudit(
+            actorName = actor.fullName,
+            actionTitle = if (reviewed) "Reviewed $employeeId in run" else "Cleared reviewed mark for $employeeId",
+            periodLabel = snapshot.activePeriod.label,
+            referenceId = employeeId,
+            category = AuditCategory.PAYROLL,
+            detailNote = "Read-only approver verification"
+        )
+        return ActionResult.Success(if (reviewed) "Marked $employeeId as reviewed." else "Review mark cleared for $employeeId.")
+    }
+
+    suspend fun flagEmployeeInRun(
+        snapshot: PayrollAppSnapshot,
+        employeeId: String,
+        reason: String
+    ): ActionResult {
+        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.APPROVE_PAYROLL, "flag employee record") }
+            .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
+        val clean = reason.trim()
+        val runRealm = realm.query<PayrollRunRealm>("runId == $0", snapshot.activeRun.runId).first().find()
+            ?: return ActionResult.Failure("Payroll run not found.")
+        val nextFlags = snapshot.activeRun.flaggedEmployees.toMutableMap()
+        if (clean.isEmpty()) {
+            nextFlags.remove(employeeId)
+        } else {
+            nextFlags[employeeId] = clean
+        }
+        realm.write {
+            findLatest(runRealm)?.flaggedNotesEncoded = PayrollRunRealm.encodeFlags(nextFlags)
+        }
+        if (clean.isNotEmpty()) {
+            emitSystemNotice(
+                title = "Approver flagged $employeeId",
+                subtitle = "${snapshot.activePeriod.label}: $clean",
+                audienceTarget = "Operators & Approvers",
+                targetRoute = "payroll_run",
+                priority = NoticePriority.IMPORTANT,
+                statusTag = "Flagged",
+                createdBy = actor.fullName
+            )
+        }
+        recordAudit(
+            actorName = actor.fullName,
+            actionTitle = if (clean.isEmpty()) "Cleared flag for $employeeId" else "Flagged $employeeId for follow-up",
+            periodLabel = snapshot.activePeriod.label,
+            referenceId = employeeId,
+            category = AuditCategory.PAYROLL,
+            detailNote = clean.ifEmpty { "Flag cleared by approver" }
+        )
+        return ActionResult.Success(if (clean.isEmpty()) "Flag cleared." else "Flagged $employeeId: $clean")
+    }
+
+    // ==================== Phase 2: Attendance Calendar & Corrections ====================
+
+    suspend fun submitAttendanceCorrection(
+        snapshot: PayrollAppSnapshot,
+        workDate: LocalDate,
+        requestedState: AttendanceDayState,
+        reason: String
+    ): ActionResult {
+        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
+        val period = snapshot.periods.firstOrNull {
+            !workDate.isBefore(it.startDate) && !workDate.isAfter(it.endDate)
+        } ?: snapshot.activePeriod
+        val currentDay = snapshot.attendanceDays.firstOrNull {
+            it.employeeId == actor.staffId && it.workDate == workDate
+        }
+        val currentState = currentDay?.state ?: AttendanceDayState.NOT_RECORDED
+        val corrRes = InputValidationEngine.validateCorrectionRequest(currentState, requestedState, reason)
+        if (corrRes is ValidationResult.Invalid) return ActionResult.Failure(corrRes.message)
+        val reqId = "COR-${workDate.monthValue}${workDate.dayOfMonth}-${(100..999).random()}"
+        val nowLabel = LocalDateTime.now().format(timeFormatter)
+        realm.write {
+            copyToRealm(AttendanceCorrectionRealm().apply {
+                id = reqId
+                employeeId = actor.staffId
+                employeeName = actor.fullName
+                periodId = period.periodId
+                workDateIso = workDate.toString()
+                currentStateName = (currentDay?.state ?: AttendanceDayState.NOT_RECORDED).name
+                requestedStateName = requestedState.name
+                this.reason = reason.trim()
+                statusName = AttendanceCorrectionStatus.SUBMITTED.name
+                createdAtLabel = nowLabel
+            }, UpdatePolicy.ALL)
+        }
+        emitSystemNotice(
+            title = "Attendance correction from ${actor.fullName}",
+            subtitle = "$workDate -> ${requestedState.displayName}: ${reason.trim().take(90)}",
+            audienceTarget = "Operators & Approvers",
+            targetRoute = "exceptions",
+            priority = NoticePriority.IMPORTANT,
+            statusTag = "Pending",
+            createdBy = actor.fullName
+        )
+        recordAudit(
+            actorName = actor.fullName,
+            actionTitle = "Requested attendance correction for $workDate",
+            periodLabel = period.label,
+            referenceId = reqId,
+            category = AuditCategory.PAYROLL,
+            detailNote = "Requested: ${requestedState.displayName} — ${reason.trim()}"
+        )
+        return ActionResult.Success("Correction request $reqId submitted for payroll verification.")
+    }
+
+    suspend fun reviewAttendanceCorrection(
+        snapshot: PayrollAppSnapshot,
+        requestId: String,
+        accept: Boolean,
+        note: String
+    ): ActionResult {
+        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
+        runCatching {
+            RolePermissionPolicy.requirePermission(actor, Permission.REVIEW_CORRECTION_REQUESTS, "review attendance correction")
+        }.onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
+
+        val req = realm.query<AttendanceCorrectionRealm>("id == $0", requestId).first().find()
+            ?: return ActionResult.Failure("Correction request not found.")
+        val targetPeriod = snapshot.periods.firstOrNull { it.periodId == req.periodId } ?: snapshot.activePeriod
+        val nextStatus = if (accept) AttendanceCorrectionStatus.ACCEPTED else AttendanceCorrectionStatus.REJECTED
+
+        realm.write {
+            findLatest(req)?.apply {
+                statusName = nextStatus.name
+                reviewerName = actor.fullName
+                reviewerNote = note.trim().ifBlank { nextStatus.displayName }
+            }
+            if (accept) {
+                val dayId = "${req.employeeId}|${req.workDateIso}"
+                copyToRealm(AttendanceDayRealm().apply {
+                    id = dayId
+                    employeeId = req.employeeId
+                    periodId = req.periodId
+                    workDateIso = req.workDateIso
+                    stateName = req.requestedStateName
+                    sourceMethodName = InputSourceMethod.BUILT_IN_INPUT.name
+                    sourceRef = req.id
+                    verified = true
+                    updatedBy = actor.fullName
+                    updatedAtLabel = LocalDateTime.now().format(timeFormatter)
+                }, UpdatePolicy.ALL)
+            }
+        }
+        if (accept) {
+            recomputePeriodInputFromAttendance(req.employeeId, targetPeriod, actor.fullName, req.id)
+            markRunContributor(snapshot.activeRun.runId, actor.userId)
+        }
+        emitSystemNotice(
+            title = "Attendance correction ${nextStatus.displayName.lowercase()}",
+            subtitle = "${req.workDateIso}: ${note.trim().ifBlank { nextStatus.displayName }}",
+            audienceTarget = "STAFF:${req.employeeId}",
+            targetRoute = "attendance_calendar",
+            priority = NoticePriority.IMPORTANT,
+            statusTag = nextStatus.displayName,
+            createdBy = actor.fullName
+        )
+        recordAudit(
+            actorName = actor.fullName,
+            actionTitle = "${nextStatus.displayName} attendance correction ${req.id}",
+            periodLabel = targetPeriod.label,
+            referenceId = req.id,
+            category = AuditCategory.PAYROLL,
+            detailNote = "${req.employeeName} (${req.workDateIso}): ${note.trim().ifBlank { nextStatus.displayName }}"
+        )
+        return ActionResult.Success("Correction request ${nextStatus.displayName.lowercase()}.")
+    }
+
+    private suspend fun syncAttendanceDaysFromInput(
+        input: PayrollInput,
+        period: PayPeriod,
+        actorName: String
+    ) {
+        val cutoffDay = if (period.periodId == "2026-12") 15 else period.totalDays
+        val paidLeave = input.paidLeaveDays.coerceAtLeast(0)
+        val unpaidLeave = input.unpaidLeaveDays.coerceAtLeast(0)
+        val nowLabel = LocalDateTime.now().format(timeFormatter)
+
+        realm.write {
+            var remainingPaid = paidLeave
+            var remainingUnpaid = unpaidLeave
+            for (d in 1..cutoffDay) {
+                val date = period.startDate.withDayOfMonth(d)
+                val dow = date.dayOfWeek
+                val state = when {
+                    dow == java.time.DayOfWeek.SUNDAY -> AttendanceDayState.WEEKLY_OFF
+                    remainingUnpaid > 0 -> {
+                        remainingUnpaid--
+                        AttendanceDayState.UNPAID_LEAVE
+                    }
+                    remainingPaid > 0 -> {
+                        remainingPaid--
+                        AttendanceDayState.PAID_LEAVE
+                    }
+                    input.payableDays == null -> AttendanceDayState.NOT_RECORDED
+                    d <= (input.payableDays ?: cutoffDay) -> AttendanceDayState.PRESENT
+                    else -> AttendanceDayState.ABSENT
+                }
+                copyToRealm(AttendanceDayRealm().apply {
+                    id = "${input.employeeId}|$date"
+                    employeeId = input.employeeId
+                    periodId = period.periodId
+                    workDateIso = date.toString()
+                    stateName = state.name
+                    sourceMethodName = input.sourceMethod.name
+                    sourceRef = input.sourceRef
+                    verified = input.status == InputStatus.APPROVED || !input.overtimeRequiresApproval
+                    updatedBy = actorName
+                    updatedAtLabel = nowLabel
+                }, UpdatePolicy.ALL)
+            }
+        }
+    }
+
+    private suspend fun recomputePeriodInputFromAttendance(
+        employeeId: String,
+        period: PayPeriod,
+        actorName: String,
+        refId: String
+    ) {
+        val days = realm.query<AttendanceDayRealm>(
+            "employeeId == $0 AND periodId == $1",
+            employeeId,
+            period.periodId
+        ).find().map { it.toDomain() }
+        if (days.isEmpty()) return
+        val unpaidCount = days.count { it.state == AttendanceDayState.UNPAID_LEAVE }
+        val paidCount = days.count { it.state == AttendanceDayState.PAID_LEAVE }
+        val payable = (period.totalDays - unpaidCount).coerceIn(0, period.totalDays)
+        val existing = realm.query<PayrollInputRealm>(
+            "periodId == $0 AND employeeId == $1",
+            period.periodId,
+            employeeId
+        ).first().find()?.toDomain()
+
+        val next = (existing ?: PayrollInput(
+            id = "INP-${period.periodId}-$employeeId",
+            employeeId = employeeId,
+            periodId = period.periodId,
+            payableDays = payable,
+            paidLeaveDays = paidCount,
+            unpaidLeaveDays = unpaidCount,
+            overtimeHours = 0,
+            extraAllowance = BigDecimal.ZERO,
+            extraDeduction = BigDecimal.ZERO,
+            sourceMethod = InputSourceMethod.BUILT_IN_INPUT,
+            sourceRef = refId,
+            reasonNote = "Updated from attendance correction",
+            createdBy = actorName,
+            createdAt = LocalDateTime.now(),
+            status = InputStatus.SUBMITTED
+        )).copy(
+            payableDays = payable,
+            paidLeaveDays = paidCount,
+            unpaidLeaveDays = unpaidCount,
+            sourceRef = refId,
+            reasonNote = "Updated from attendance correction ($refId)",
+            createdBy = actorName,
+            createdAt = LocalDateTime.now()
+        )
+        realm.write {
+            copyToRealm(PayrollInputRealm.fromDomain(next), UpdatePolicy.ALL)
+        }
+    }
+
+    // ==================== Phase 2: Employee Lifecycle Governance ====================
+
+    suspend fun updateEmployeeProfileWithReason(
+        snapshot: PayrollAppSnapshot,
+        employeeId: String,
+        fullName: String,
+        email: String,
+        phone: String,
+        department: Department,
+        departmentNameOverride: String,
+        departmentCode: String,
+        designation: String,
+        category: EmploymentCategory,
+        changeReason: String
+    ): ActionResult {
+        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.EDIT_EMPLOYEE_PAYROLL, "edit employee record") }
+            .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
+
+        val checkRes = InputValidationEngine.validateEmployeeIdentityFields(fullName, email, phone)
+        if (checkRes is ValidationResult.Invalid) return ActionResult.Failure(checkRes.message)
+        if (changeReason.trim().isEmpty()) return ActionResult.Failure("Enter a brief reason for this employee record change.")
+
+        val empRealm = realm.query<EmployeeRealm>("employeeId == $0", employeeId).first().find()
+            ?: return ActionResult.Failure("Employee not found.")
+        val beforeDept = empRealm.departmentName
+        val cleanPhone = InputValidationEngine.normalizePhone(phone)
+        val cleanDeptName = departmentNameOverride.ifBlank { department.displayName }
+        val cleanDeptCode = departmentCode.ifBlank { department.defaultCode }
+
+        realm.write {
+            findLatest(empRealm)?.apply {
+                this.fullName = fullName.trim()
+                this.firstName = fullName.trim().split(" ").first()
+                this.email = email.trim()
+                this.phone = cleanPhone
+                this.departmentName = cleanDeptName
+                this.departmentCode = cleanDeptCode
+                this.designation = designation.trim().ifEmpty { "Staff" }
+                this.categoryName = category.name
+            }
+        }
+        markSyncQueuedIfOffline(snapshot.preferences)
+        recordAudit(
+            actorName = actor.fullName,
+            actionTitle = "Edited employee file $employeeId",
+            periodLabel = snapshot.activePeriod.label,
+            referenceId = employeeId,
+            category = AuditCategory.PAYROLL,
+            detailNote = "Dept: $beforeDept -> $cleanDeptName | Reason: ${changeReason.trim()}"
+        )
+        return ActionResult.Success("Employee file updated and logged.")
+    }
+
+    suspend fun archiveEmployee(
+        snapshot: PayrollAppSnapshot,
+        employeeId: String,
+        reason: String,
+        effectiveDate: LocalDate,
+        passwordConfirm: String
+    ): ActionResult {
+        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.ARCHIVE_DELETE_EMPLOYEE, "archive employee") }
+            .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
+        if (actor.staffId == employeeId) {
+            return ActionResult.Failure("You cannot archive your own active administrator account.")
+        }
+        if (reason.trim().isEmpty()) return ActionResult.Failure("Select or enter a reason for archiving.")
+        if (!verifyCurrentUserPassword(passwordConfirm)) {
+            return ActionResult.Failure("Password confirmation failed.")
+        }
+
+        val empRealm = realm.query<EmployeeRealm>("employeeId == $0", employeeId).first().find()
+            ?: return ActionResult.Failure("Employee not found.")
+        realm.write {
+            findLatest(empRealm)?.apply {
+                isArchived = true
+                archiveReason = reason.trim()
+                archivedAtIso = effectiveDate.toString()
+                archivedBy = actor.fullName
+            }
+        }
+        recordAudit(
+            actorName = actor.fullName,
+            actionTitle = "Archived employee $employeeId (${empRealm.fullName})",
+            periodLabel = snapshot.activePeriod.label,
+            referenceId = employeeId,
+            category = AuditCategory.ACCESS,
+            detailNote = "Effective $effectiveDate • Reason: ${reason.trim()}"
+        )
+        return ActionResult.Success("${empRealm.fullName} archived. Historical payslips and logs remain preserved.")
+    }
+
+    suspend fun reactivateEmployee(
+        snapshot: PayrollAppSnapshot,
+        employeeId: String,
+        reason: String
+    ): ActionResult {
+        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.ARCHIVE_DELETE_EMPLOYEE, "reactivate employee") }
+            .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
+        if (reason.trim().isEmpty()) return ActionResult.Failure("Enter a reactivation note.")
+
+        val empRealm = realm.query<EmployeeRealm>("employeeId == $0", employeeId).first().find()
+            ?: return ActionResult.Failure("Employee not found.")
+        realm.write {
+            findLatest(empRealm)?.apply {
+                isArchived = false
+                archiveReason = null
+                archivedAtIso = null
+                archivedBy = null
+            }
+        }
+        recordAudit(
+            actorName = actor.fullName,
+            actionTitle = "Reactivated employee $employeeId (${empRealm.fullName})",
+            periodLabel = snapshot.activePeriod.label,
+            referenceId = employeeId,
+            category = AuditCategory.ACCESS,
+            detailNote = reason.trim()
+        )
+        return ActionResult.Success("${empRealm.fullName} restored to active payroll register.")
+    }
+
+    suspend fun attemptDeleteEmployee(
+        snapshot: PayrollAppSnapshot,
+        employeeId: String,
+        passwordConfirm: String
+    ): ActionResult {
+        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.ARCHIVE_DELETE_EMPLOYEE, "delete employee") }
+            .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
+        if (!verifyCurrentUserPassword(passwordConfirm)) {
+            return ActionResult.Failure("Password confirmation failed.")
+        }
+
+        val slipCount = realm.query<PayslipRealm>("employeeId == $0", employeeId).count().find()
+        val revCount = realm.query<SalaryRevisionRealm>("employeeId == $0", employeeId).count().find()
+        val inputCount = realm.query<PayrollInputRealm>("employeeId == $0", employeeId).count().find()
+        val attCount = realm.query<AttendanceDayRealm>("employeeId == $0", employeeId).count().find()
+        val auditCount = realm.query<AuditEventRealm>("referenceId == $0", employeeId).count().find()
+
+        if (slipCount > 0 || revCount > 0 || inputCount > 0 || attCount > 0 || auditCount > 0) {
+            return ActionResult.Failure(
+                "Permanent deletion blocked: statutory retention records exist ($slipCount payslip(s), $inputCount payroll input(s), $attCount attendance day(s)). Use Archive instead."
+            )
+        }
+
+        val empRealm = realm.query<EmployeeRealm>("employeeId == $0", employeeId).first().find()
+            ?: return ActionResult.Failure("Employee not found.")
+        val deletedName = empRealm.fullName
+        realm.write {
+            findLatest(empRealm)?.let { delete(it) }
+        }
+        recordAudit(
+            actorName = actor.fullName,
+            actionTitle = "Permanently deleted unused record $employeeId",
+            periodLabel = "System",
+            referenceId = employeeId,
+            category = AuditCategory.ACCESS,
+            detailNote = "Record had zero payslip, attendance, or audit retention dependencies ($deletedName)"
+        )
+        return ActionResult.Success("Unused draft employee $employeeId deleted.")
+    }
+
+    // ==================== Phase 2: Admin Governance (Departments, Notices, Recognition) ====================
+
+    suspend fun saveDepartment(
+        snapshot: PayrollAppSnapshot,
+        existingId: String?,
+        code: String,
+        name: String,
+        description: String,
+        active: Boolean
+    ): ActionResult {
+        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.MANAGE_DEPARTMENTS, "manage departments") }
+            .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
+
+        val cleanCode = code.trim().uppercase()
+        val cleanName = name.trim()
+        val deptRes = InputValidationEngine.validateDepartment(
+            name = cleanName,
+            code = cleanCode,
+            existingDepartments = snapshot.departments,
+            editingId = existingId
+        )
+        if (deptRes is ValidationResult.Invalid) return ActionResult.Failure(deptRes.message)
+
+        val assignedActiveCount = snapshot.employees.count {
+            !it.isArchived && (it.departmentCode.equals(cleanCode, true) || it.displayDepartmentName.equals(cleanName, true))
+        }
+        if (!active && assignedActiveCount > 0) {
+            return ActionResult.Failure("Cannot deactivate $cleanName while $assignedActiveCount active staff belong to it.")
+        }
+
+        val idToUse = existingId ?: "DEPT-$cleanCode"
+        realm.write {
+            copyToRealm(DepartmentRealm().apply {
+                id = idToUse
+                this.code = existingId?.let { snapshot.departments.firstOrNull { d -> d.id == existingId }?.code } ?: cleanCode
+                this.name = cleanName
+                this.description = description.trim()
+                this.active = active
+            }, UpdatePolicy.ALL)
+        }
+        recordAudit(
+            actorName = actor.fullName,
+            actionTitle = if (existingId == null) "Created department $cleanName ($cleanCode)" else "Updated department $cleanName",
+            periodLabel = "Setup",
+            referenceId = cleanCode,
+            category = AuditCategory.ACCESS,
+            detailNote = "Active: $active • ${description.trim()}"
+        )
+        return ActionResult.Success("Department $cleanName saved.")
+    }
+
+    suspend fun saveDesignation(
+        snapshot: PayrollAppSnapshot,
+        existingId: String?,
+        name: String,
+        departmentCode: String,
+        active: Boolean
+    ): ActionResult {
+        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.MANAGE_DEPARTMENTS, "manage designations") }
+            .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return ActionResult.Failure("Designation name is required.")
+        val idToUse = existingId ?: "DES-${(100..999).random()}"
+        realm.write {
+            copyToRealm(DesignationRealm().apply {
+                id = idToUse
+                this.name = cleanName
+                this.departmentCode = departmentCode
+                this.active = active
+            }, UpdatePolicy.ALL)
+        }
+        recordAudit(
+            actorName = actor.fullName,
+            actionTitle = if (existingId == null) "Added designation $cleanName" else "Updated designation $cleanName",
+            periodLabel = "Setup",
+            referenceId = idToUse,
+            category = AuditCategory.ACCESS,
+            detailNote = "Department code: $departmentCode"
+        )
+        return ActionResult.Success("Designation $cleanName saved.")
+    }
+
+    suspend fun saveCategory(
+        snapshot: PayrollAppSnapshot,
+        existingId: String?,
+        name: String,
+        active: Boolean
+    ): ActionResult {
+        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.MANAGE_DEPARTMENTS, "manage employment categories") }
+            .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return ActionResult.Failure("Category name is required.")
+        val idToUse = existingId ?: "CAT-${(100..999).random()}"
+        realm.write {
+            copyToRealm(EmploymentCategoryRealm().apply {
+                id = idToUse
+                this.name = cleanName
+                this.active = active
+            }, UpdatePolicy.ALL)
+        }
+        return ActionResult.Success("Category $cleanName saved.")
+    }
+
+    suspend fun createAdminNotice(
+        snapshot: PayrollAppSnapshot,
+        title: String,
+        body: String,
+        audienceTarget: String,
+        priority: NoticePriority,
+        expiresDate: LocalDate?,
+        requiresAck: Boolean
+    ): ActionResult {
+        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.MANAGE_NOTICES, "publish notice") }
+            .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
+        val today = LocalDate.now()
+        val noticeRes = InputValidationEngine.validateNotice(title, body, today, expiresDate)
+        if (noticeRes is ValidationResult.Invalid) return ActionResult.Failure(noticeRes.message)
+
+        val noticeId = "NOT-${(100..999).random()}"
+        realm.write {
+            copyToRealm(NoticeRealm().apply {
+                id = noticeId
+                this.title = title.trim()
+                this.subtitle = body.trim().take(120)
+                this.body = body.trim()
+                this.statusTag = when (priority) {
+                    NoticePriority.URGENT -> "Urgent"
+                    NoticePriority.IMPORTANT -> "Important"
+                    NoticePriority.NORMAL -> "Notice"
+                }
+                this.isActionNeeded = requiresAck || priority != NoticePriority.NORMAL
+                this.isRead = false
+                this.targetRoute = "notices"
+                this.priorityName = priority.name
+                this.audienceTarget = audienceTarget.ifBlank { "All employees" }
+                this.publishDateIso = today.toString()
+                this.expiresDateIso = expiresDate?.toString()
+                this.requiresAck = requiresAck
+                this.acknowledgedByCsv = ""
+                this.createdBy = actor.fullName
+            }, UpdatePolicy.ALL)
+        }
+        recordAudit(
+            actorName = actor.fullName,
+            actionTitle = "Published ${priority.displayName.lowercase()} notice: ${title.trim()}",
+            periodLabel = "Notices",
+            referenceId = noticeId,
+            category = AuditCategory.ACCESS,
+            detailNote = "Audience: $audienceTarget"
+        )
+        return ActionResult.Success("Notice published to $audienceTarget.")
+    }
+
+    suspend fun acknowledgeNotice(snapshot: PayrollAppSnapshot, noticeId: String): ActionResult {
+        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
+        val notice = realm.query<NoticeRealm>("id == $0", noticeId).first().find()
+            ?: return ActionResult.Failure("Notice not found.")
+        val ackSet = notice.acknowledgedByCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toMutableSet()
+        ackSet += actor.staffId
+        realm.write {
+            findLatest(notice)?.apply {
+                acknowledgedByCsv = ackSet.joinToString(",")
+                isRead = true
+            }
+        }
+        return ActionResult.Success("Notice acknowledged.")
+    }
+
+    suspend fun addRecognition(
+        snapshot: PayrollAppSnapshot,
+        recipientEmployeeId: String,
+        category: String,
+        citation: String,
+        quarterLabel: String
+    ): ActionResult {
+        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.MANAGE_RECOGNITION, "add recognition") }
+            .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
+        val emp = snapshot.employees.firstOrNull { it.employeeId == recipientEmployeeId }
+            ?: return ActionResult.Failure("Select a valid staff member.")
+        if (citation.trim().isEmpty()) return ActionResult.Failure("Enter a brief recognition citation.")
+
+        val id = "REC-${(10..999).random()}"
+        realm.write {
+            copyToRealm(RecognitionRealm().apply {
+                this.id = id
+                this.recipientEmployeeId = emp.employeeId
+                recipientName = emp.fullName
+                departmentName = emp.displayDepartmentName
+                this.category = category.ifBlank { "Patient care" }
+                this.citation = citation.trim()
+                this.quarterLabel = quarterLabel.ifBlank { "October to December 2026" }
+                nominatedBy = actor.fullName
+                approvedBy = actor.fullName
+                dateLabel = LocalDate.now().format(DateTimeFormatter.ofPattern("d MMM"))
+                statusName = RecognitionStatus.APPROVED.name
+            }, UpdatePolicy.ALL)
+        }
+        recordAudit(
+            actorName = actor.fullName,
+            actionTitle = "Added staff recognition for ${emp.fullName}",
+            periodLabel = quarterLabel,
+            referenceId = id,
+            category = AuditCategory.ACCESS,
+            detailNote = "$category — Non-pay recognition record"
+        )
+        return ActionResult.Success("Recognition posted for ${emp.fullName}.")
+    }
+
+    suspend fun disputeRecognition(
+        snapshot: PayrollAppSnapshot,
+        recognitionId: String,
+        note: String
+    ): ActionResult {
+        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
+        if (note.trim().isEmpty()) return ActionResult.Failure("Provide a reason for raising a concern.")
+        val rec = realm.query<RecognitionRealm>("id == $0", recognitionId).first().find()
+            ?: return ActionResult.Failure("Recognition record not found.")
+        realm.write {
+            findLatest(rec)?.apply {
+                statusName = RecognitionStatus.DISPUTED.name
+                disputeNote = "${actor.fullName}: ${note.trim()}"
+            }
+        }
+        recordAudit(
+            actorName = actor.fullName,
+            actionTitle = "Flagged recognition ${rec.id} for review",
+            periodLabel = rec.quarterLabel,
+            referenceId = rec.id,
+            category = AuditCategory.ACCESS,
+            detailNote = note.trim()
+        )
+        return ActionResult.Success("Recognition flagged for administrator review.")
+    }
+
+    // ==================== Phase 2: Export Center ====================
+
+    fun buildExportPreview(snapshot: PayrollAppSnapshot, spec: ExportSpec): ExportPreviewPayload {
+        val actor = snapshot.currentUser
+        val canViewAudit = actor != null && RolePermissionPolicy.hasPermission(actor, Permission.VIEW_AUDIT_LOG)
+        val periodInputs = realm.query<PayrollInputRealm>("periodId == $0", spec.periodId)
+            .find().map { it.toDomain() }.associateBy { it.employeeId }
+        val period = snapshot.periods.firstOrNull { it.periodId == spec.periodId } ?: snapshot.activePeriod
+        val run = realm.query<PayrollRunRealm>("periodId == $0", spec.periodId).first().find()?.toDomain()
+            ?: snapshot.activeRun
+        val summaryForPeriod = if (period.periodId == snapshot.activePeriod.periodId) {
+            snapshot.activeSummary
+        } else {
+            val readyArrears = snapshot.arrears.filter { it.status == EmployeeReadiness.READY }.groupBy { it.employeeId }
+            PayrollCalculationEngine.calculateRun(
+                period = period,
+                run = run,
+                employees = snapshot.employees,
+                inputsByEmployeeId = periodInputs,
+                approvedArrearsByEmployeeId = readyArrears,
+                rules = snapshot.rules
+            )
+        }
+        return ExportCenterEngine.buildPreview(
+            spec = spec.copy(periodLabel = period.label),
+            employees = snapshot.employees,
+            summary = summaryForPeriod,
+            allPayslips = snapshot.allPayslips,
+            attendanceDays = snapshot.attendanceDays,
+            revisions = snapshot.revisions,
+            auditEvents = snapshot.auditEvents,
+            importBatches = snapshot.importBatches,
+            includePaise = snapshot.rules.roundingMode == RoundingModeSetting.EXACT_PAISE,
+            canViewAudit = canViewAudit
+        )
+    }
+
+    suspend fun runExportAndSaveHistory(
+        snapshot: PayrollAppSnapshot,
+        spec: ExportSpec,
+        launchPrint: Boolean = false
+    ): ActionResult {
+        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.EXPORT_RECORDS, "export records") }
+            .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
+
+        if (spec.dataset.requiresAdminOrAudit) {
+            runCatching { RolePermissionPolicy.requirePermission(actor, Permission.VIEW_AUDIT_LOG, "export audit report") }
+                .onFailure { return ActionResult.Failure(it.message ?: "Audit report requires Admin or Approver role.") }
+        }
+
+        val preview = buildExportPreview(snapshot, spec)
+        val run = realm.query<PayrollRunRealm>("periodId == $0", spec.periodId).first().find()?.toDomain()
+            ?: snapshot.activeRun
+        val fileRes = withContext(Dispatchers.IO) {
+            ExportCenterEngine.exportFile(context, preview, run.state, actor.fullName)
+        }
+        val file = fileRes.getOrElse {
+            return ActionResult.Failure(it.message ?: "Export generation failed.")
+        }
+
+        val maxSort = realm.query<ExportJobRealm>().sort("sortOrder", Sort.DESCENDING).first().find()?.sortOrder ?: 0L
+        val jobId = "EXP-${(maxSort + 1).toString().padStart(3, '0')}"
+        val formatLabel = if (launchPrint || spec.format == ExportFormat.PRINT) "Print / PDF" else spec.format.name
+        realm.write {
+            copyToRealm(ExportJobRealm().apply {
+                id = jobId
+                sortOrder = maxSort + 1L
+                title = preview.title
+                datasetType = spec.dataset.displayName
+                format = formatLabel
+                periodLabel = preview.spec.periodLabel
+                recordCount = preview.totalRecordCount
+                createdBy = actor.fullName
+                timestampLabel = LocalDateTime.now().format(DateTimeFormatter.ofPattern("d MMM, HH:mm"))
+                filterSummary = preview.filterSummary
+                status = "Completed"
+                retentionNote = "Removed from this phone after 7 days"
+                filePath = file.absolutePath
+            }, UpdatePolicy.ALL)
+        }
+        recordAudit(
+            actorName = actor.fullName,
+            actionTitle = "Exported ${spec.dataset.displayName} ($formatLabel)",
+            periodLabel = preview.spec.periodLabel,
+            referenceId = jobId,
+            category = AuditCategory.EXPORTS,
+            detailNote = "${preview.totalRecordCount} records • ${preview.filterSummary}"
+        )
+
+        if (launchPrint || spec.format == ExportFormat.PRINT) {
+            ExportCenterEngine.printExportPdf(context, file, preview.title)
+                .onFailure { return ActionResult.Failure(it.message ?: "Print dialog failed.") }
+            return ActionResult.Success("Print preview opened (${file.name}).")
+        }
+
+        PayslipPdfGenerator.shareFile(context, file, spec.format.mimeType, preview.title)
+        return ActionResult.Success("Exported ${file.name} (${preview.totalRecordCount} records).")
+    }
+
+    private suspend fun emitSystemNotice(
+        title: String,
+        subtitle: String,
+        audienceTarget: String,
+        targetRoute: String,
+        priority: NoticePriority,
+        statusTag: String,
+        createdBy: String,
+        requiresAck: Boolean = false
+    ) {
+        val nid = "NTF-${System.currentTimeMillis() % 100000}-${(10..99).random()}"
+        realm.write {
+            copyToRealm(NoticeRealm().apply {
+                id = nid
+                this.title = title
+                this.subtitle = subtitle
+                this.body = subtitle
+                this.statusTag = statusTag
+                this.isActionNeeded = true
+                this.isRead = false
+                this.targetRoute = targetRoute
+                this.priorityName = priority.name
+                this.audienceTarget = audienceTarget
+                this.publishDateIso = LocalDate.now().toString()
+                this.expiresDateIso = LocalDate.now().plusDays(14).toString()
+                this.requiresAck = requiresAck
+                this.acknowledgedByCsv = ""
+                this.createdBy = createdBy
+            }, UpdatePolicy.ALL)
+        }
+    }
+
+    private suspend fun markRunContributor(runId: String, contributorUserId: String) {
+        val run = realm.query<PayrollRunRealm>("runId == $0", runId).first().find() ?: return
+        val existing = run.contributorIdsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toMutableSet()
+        if (contributorUserId in existing) return
+        existing += contributorUserId
+        realm.write {
+            findLatest(run)?.contributorIdsCsv = existing.joinToString(",")
+        }
     }
 
     private suspend fun markSyncQueuedIfOffline(prefs: AppPreferencesState) {
@@ -1532,378 +2683,6 @@ class PayrollRepository(
         }
     }
 
-    // -------------------------------------------------------------------------
-    // Page 2 workflows: Attendance Calendar, Employee Review, Archive, Departments, Notices, Exports, Recognition
-    // -------------------------------------------------------------------------
-
-    suspend fun submitAttendanceCorrection(
-        snapshot: PayrollAppSnapshot,
-        dateIso: String,
-        dateLabel: String,
-        requestedState: AttendanceDayState,
-        reason: String
-    ): ActionResult {
-        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        if (reason.isBlank()) return ActionResult.Failure("Reason is required.")
-        val count = realm.query<AttendanceCorrectionRealm>().count().find() + 1L
-        val reqId = "COR-${count.toString().padStart(3, '0')}"
-        realm.write {
-            copyToRealm(AttendanceCorrectionRealm().apply {
-                id = reqId
-                employeeId = actor.staffId
-                employeeName = actor.fullName
-                this.dateIso = dateIso
-                this.dateLabel = "$dateLabel: to ${requestedState.displayName}"
-                requestedStateName = requestedState.name
-                this.reason = reason.trim()
-                statusName = CorrectionRequestStatus.UNDER_REVIEW.name
-            }, UpdatePolicy.ALL)
-        }
-        recordAudit(
-            actorName = actor.fullName,
-            actionTitle = "Requested attendance correction ($dateLabel)",
-            periodLabel = snapshot.activePeriod.label,
-            referenceId = reqId,
-            category = AuditCategory.PAYROLL,
-            detailNote = "Requested: ${requestedState.displayName}. Reason: ${reason.trim()}"
-        )
-        return ActionResult.Success("Correction request submitted ($reqId).")
-    }
-
-    suspend fun resolveAttendanceCorrection(
-        snapshot: PayrollAppSnapshot,
-        requestId: String,
-        accept: Boolean,
-        reviewerNote: String
-    ): ActionResult {
-        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.EDIT_ATTENDANCE_INPUTS, "review attendance corrections") }
-            .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
-        val req = realm.query<AttendanceCorrectionRealm>("id == $0", requestId).first().find()
-            ?: return ActionResult.Failure("Correction request not found.")
-        val nextStatus = if (accept) CorrectionRequestStatus.ACCEPTED else CorrectionRequestStatus.REJECTED
-        realm.write {
-            findLatest(req)?.apply {
-                statusName = nextStatus.name
-                this.reviewerNote = reviewerNote.ifBlank { if (accept) "Approved by ${actor.fullName}" else "Rejected by ${actor.fullName}" }
-            }
-            if (accept) {
-                val dayId = "${req.employeeId}_${req.dateIso}"
-                val existingDay = query<AttendanceDayRealm>("id == $0", dayId).first().find()
-                if (existingDay != null) {
-                    existingDay.stateName = req.requestedStateName
-                    existingDay.sourceLabel = "Correction accepted"
-                    existingDay.verificationLabel = "Reviewed by ${actor.fullName}"
-                }
-            }
-        }
-        recordAudit(
-            actorName = actor.fullName,
-            actionTitle = "${nextStatus.displayName} attendance correction for ${req.employeeName}",
-            periodLabel = snapshot.activePeriod.label,
-            referenceId = requestId,
-            category = AuditCategory.PAYROLL,
-            detailNote = reviewerNote.ifBlank { req.dateLabel }
-        )
-        return ActionResult.Success("${req.employeeName}: ${nextStatus.displayName}.")
-    }
-
-    suspend fun setEmployeeReviewStatus(
-        snapshot: PayrollAppSnapshot,
-        employeeId: String,
-        reviewed: Boolean,
-        comment: String
-    ): ActionResult {
-        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.APPROVE_PAYROLL, "review employees") }
-            .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
-        if (!reviewed && comment.isBlank()) {
-            return ActionResult.Failure("Enter a reason before flagging for correction.")
-        }
-        val status = if (reviewed) EmployeeReviewStatus.REVIEWED else EmployeeReviewStatus.FLAGGED
-        val recId = "${snapshot.activeRun.runId}_$employeeId"
-        val nowLabel = LocalDateTime.now().format(DateTimeFormatter.ofPattern("d MMM, HH:mm"))
-        realm.write {
-            copyToRealm(EmployeeReviewRealm().apply {
-                id = recId
-                runId = snapshot.activeRun.runId
-                this.employeeId = employeeId
-                statusName = status.name
-                reviewerName = actor.fullName
-                this.comment = comment.trim().ifBlank { null }
-                updatedAtLabel = nowLabel
-            }, UpdatePolicy.ALL)
-        }
-        val empName = snapshot.employees.firstOrNull { it.employeeId == employeeId }?.fullName ?: employeeId
-        recordAudit(
-            actorName = actor.fullName,
-            actionTitle = "${status.displayName} $empName in ${snapshot.activeRun.runId}",
-            periodLabel = snapshot.activePeriod.label,
-            referenceId = recId,
-            category = AuditCategory.PAYROLL,
-            detailNote = comment.trim().ifBlank { "Marked reviewed for run release" }
-        )
-        return ActionResult.Success(
-            if (reviewed) "$empName marked reviewed." else "$empName flagged for operator correction."
-        )
-    }
-
-    suspend fun markAllReadyReviewed(snapshot: PayrollAppSnapshot): ActionResult {
-        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.APPROVE_PAYROLL, "verify run employees") }
-            .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
-        val readyResults = snapshot.activeSummary.employeeResults.filter { it.readiness == EmployeeReadiness.READY }
-        val nowLabel = LocalDateTime.now().format(DateTimeFormatter.ofPattern("d MMM, HH:mm"))
-        realm.write {
-            readyResults.forEach { res ->
-                copyToRealm(EmployeeReviewRealm().apply {
-                    id = "${snapshot.activeRun.runId}_${res.employee.employeeId}"
-                    runId = snapshot.activeRun.runId
-                    employeeId = res.employee.employeeId
-                    statusName = EmployeeReviewStatus.REVIEWED.name
-                    reviewerName = actor.fullName
-                    comment = "Verified during run review"
-                    updatedAtLabel = nowLabel
-                }, UpdatePolicy.ALL)
-            }
-        }
-        recordAudit(
-            actorName = actor.fullName,
-            actionTitle = "Verified all ${readyResults.size} ready employees",
-            periodLabel = snapshot.activePeriod.label,
-            referenceId = snapshot.activeRun.runId,
-            category = AuditCategory.PAYROLL,
-            detailNote = "Run gate satisfied for ${readyResults.size} ready staff"
-        )
-        return ActionResult.Success("All ${readyResults.size} ready employees marked reviewed.")
-    }
-
-    suspend fun logSensitiveReveal(snapshot: PayrollAppSnapshot, employeeId: String, password: String): ActionResult {
-        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        val user = realm.query<UserAccountRealm>("userId == $0", actor.userId).first().find()
-            ?: return ActionResult.Failure("Account not found.")
-        if (!PasswordHasher.verify(password, user.passwordSalt, user.passwordHash)) {
-            return ActionResult.Failure("Incorrect password.")
-        }
-        recordAudit(
-            actorName = actor.fullName,
-            actionTitle = "Viewed hidden bank/PAN details for $employeeId",
-            periodLabel = snapshot.activePeriod.label,
-            referenceId = employeeId,
-            category = AuditCategory.ACCESS,
-            detailNote = "30-second reveal authenticated"
-        )
-        return ActionResult.Success("Revealed for 30 seconds.")
-    }
-
-    suspend fun archiveOrReactivateEmployee(
-        snapshot: PayrollAppSnapshot,
-        employeeId: String,
-        archive: Boolean,
-        reason: String,
-        password: String
-    ): ActionResult {
-        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.EDIT_EMPLOYEE_PAYROLL, "archive employee") }
-            .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
-        if (archive && reason.isBlank()) return ActionResult.Failure("Select a reason before archiving.")
-        val user = realm.query<UserAccountRealm>("userId == $0", actor.userId).first().find()
-            ?: return ActionResult.Failure("Account not found.")
-        if (!PasswordHasher.verify(password, user.passwordSalt, user.passwordHash)) {
-            return ActionResult.Failure("Password verification failed.")
-        }
-        val entity = realm.query<EmployeeRealm>("employeeId == $0", employeeId).first().find()
-            ?: return ActionResult.Failure("Employee not found.")
-        realm.write {
-            findLatest(entity)?.apply {
-                archived = archive
-                archiveReason = if (archive) reason else null
-            }
-        }
-        recordAudit(
-            actorName = actor.fullName,
-            actionTitle = if (archive) "Archived ${entity.fullName}" else "Reactivated ${entity.fullName}",
-            periodLabel = snapshot.activePeriod.label,
-            referenceId = employeeId,
-            category = AuditCategory.PAYROLL,
-            detailNote = if (archive) "Reason: $reason. Past payslips and audit trail preserved." else "Returned to active payroll roster."
-        )
-        return ActionResult.Success(if (archive) "${entity.fullName} archived. Financial history preserved." else "${entity.fullName} reactivated.")
-    }
-
-    suspend fun saveDepartmentMeta(
-        snapshot: PayrollAppSnapshot,
-        codeInput: String,
-        nameInput: String,
-        kind: String,
-        parentDepartment: String,
-        description: String
-    ): ActionResult {
-        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.MANAGE_PAYROLL_SETTINGS, "manage organization lists") }
-            .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
-        val cleanName = nameInput.trim()
-        val cleanCode = codeInput.trim().uppercase()
-        if (cleanName.isBlank()) return ActionResult.Failure("Name is required.")
-        if (cleanCode.length < 2) return ActionResult.Failure("Code must be at least 2 characters.")
-        realm.write {
-            copyToRealm(DepartmentMetaRealm().apply {
-                code = cleanCode
-                name = cleanName
-                this.kind = kind
-                this.parentDepartment = parentDepartment
-                this.description = description.trim()
-                active = true
-            }, UpdatePolicy.ALL)
-        }
-        recordAudit(
-            actorName = actor.fullName,
-            actionTitle = "Saved $kind: $cleanName ($cleanCode)",
-            periodLabel = snapshot.activePeriod.label,
-            referenceId = cleanCode,
-            category = AuditCategory.PAYROLL,
-            detailNote = description.trim().ifBlank { "Updated master list" }
-        )
-        return ActionResult.Success("$cleanName saved.")
-    }
-
-    suspend fun toggleDepartmentMetaActive(snapshot: PayrollAppSnapshot, code: String): ActionResult {
-        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.MANAGE_PAYROLL_SETTINGS, "archive department") }
-            .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
-        val entity = realm.query<DepartmentMetaRealm>("code == $0", code).first().find()
-            ?: return ActionResult.Failure("Item not found.")
-        if (entity.active && entity.kind == "DEPARTMENT") {
-            val assigned = snapshot.employees.count { !it.archived && it.department.displayName.equals(entity.name, ignoreCase = true) }
-            if (assigned > 0) {
-                return ActionResult.Failure("Cannot archive ${entity.name} while $assigned active employees are assigned.")
-            }
-        }
-        val next = !entity.active
-        realm.write { findLatest(entity)?.active = next }
-        return ActionResult.Success("${entity.name} marked ${if (next) "Active" else "Archived"}.")
-    }
-
-    suspend fun publishNotice(
-        snapshot: PayrollAppSnapshot,
-        title: String,
-        message: String,
-        priority: NoticePriority,
-        targetRoute: String,
-        requiresAck: Boolean
-    ): ActionResult {
-        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor.role, Permission.MANAGE_PAYROLL_SETTINGS, "publish notices") }
-            .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
-        if (title.isBlank() || message.isBlank()) return ActionResult.Failure("Title and message are required.")
-        val count = realm.query<NoticeRealm>().count().find() + 1L
-        val nid = "NOT-${count.toString().padStart(3, '0')}"
-        realm.write {
-            copyToRealm(NoticeRealm().apply {
-                id = nid
-                this.title = title.trim()
-                subtitle = message.trim()
-                statusTag = priority.displayName
-                isActionNeeded = priority != NoticePriority.NORMAL
-                isRead = false
-                this.targetRoute = targetRoute
-                priorityName = priority.name
-                this.requiresAck = requiresAck
-                acknowledged = false
-            }, UpdatePolicy.ALL)
-        }
-        recordAudit(
-            actorName = actor.fullName,
-            actionTitle = "Published notice: ${title.trim()}",
-            periodLabel = snapshot.activePeriod.label,
-            referenceId = nid,
-            category = AuditCategory.ACCESS,
-            detailNote = "Priority: ${priority.displayName}; Ack required: $requiresAck"
-        )
-        return ActionResult.Success("Notice published ($nid).")
-    }
-
-    suspend fun recordExportHistory(
-        snapshot: PayrollAppSnapshot,
-        reportTitle: String,
-        format: String,
-        recordCount: Int,
-        filePath: String?
-    ): ActionResult {
-        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        val count = realm.query<ExportHistoryRealm>().count().find() + 1L
-        val expId = "EXP-${count.toString().padStart(3, '0')}"
-        val ts = LocalDateTime.now().format(DateTimeFormatter.ofPattern("d MMM, HH:mm"))
-        realm.write {
-            copyToRealm(ExportHistoryRealm().apply {
-                id = expId
-                this.reportTitle = reportTitle
-                this.format = format
-                this.recordCount = recordCount
-                createdBy = actor.fullName
-                timestampLabel = ts
-                resultStatus = "Shared"
-                this.filePath = filePath
-            }, UpdatePolicy.ALL)
-        }
-        recordAudit(
-            actorName = actor.fullName,
-            actionTitle = "Exported $reportTitle ($format)",
-            periodLabel = snapshot.activePeriod.label,
-            referenceId = expId,
-            category = AuditCategory.EXPORTS,
-            detailNote = "$recordCount records ($format); sensitive IDs masked"
-        )
-        return ActionResult.Success("Exported $reportTitle ($expId).")
-    }
-
-    suspend fun submitMyPayQuestion(
-        snapshot: PayrollAppSnapshot,
-        periodLabel: String,
-        issueTitle: String,
-        explanation: String
-    ): ActionResult {
-        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        if (issueTitle.isBlank() || explanation.isBlank()) return ActionResult.Failure("Enter topic and explanation.")
-        val count = realm.query<PayQuestionRealm>().count().find() + 1L
-        val qid = "PQ-${count.toString().padStart(3, '0')}"
-        realm.write {
-            copyToRealm(PayQuestionRealm().apply {
-                id = qid
-                employeeId = actor.staffId
-                employeeName = actor.fullName
-                this.periodLabel = periodLabel
-                this.issueTitle = issueTitle.trim()
-                this.explanation = explanation.trim()
-                reply = null
-                answered = false
-            }, UpdatePolicy.ALL)
-        }
-        return ActionResult.Success("Question sent ($qid). Payroll will reply here.")
-    }
-
-    suspend fun disputeRecognition(snapshot: PayrollAppSnapshot, recognitionId: String, reason: String): ActionResult {
-        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        if (reason.isBlank()) return ActionResult.Failure("Explain what is wrong.")
-        val entity = realm.query<RecognitionRealm>("id == $0", recognitionId).first().find()
-            ?: return ActionResult.Failure("Recognition item not found.")
-        realm.write {
-            findLatest(entity)?.apply {
-                disputed = true
-                disputeReason = reason.trim()
-            }
-        }
-        recordAudit(
-            actorName = actor.fullName,
-            actionTitle = "Requested review on recognition $recognitionId",
-            periodLabel = snapshot.activePeriod.label,
-            referenceId = recognitionId,
-            category = AuditCategory.ACCESS,
-            detailNote = reason.trim()
-        )
-        return ActionResult.Success("Review requested. An admin will check it.")
-    }
-
     private data class CoreDbBundle(
         val employees: List<EmployeeRealm>,
         val revisions: List<SalaryRevisionRealm>,
@@ -1922,19 +2701,96 @@ class PayrollRepository(
 
     private data class TertiaryDbBundle(
         val notices: List<NoticeRealm>,
-        val rules: ComplianceRuleRealm?,
+        val rulesList: List<ComplianceRuleRealm>,
         val preferences: AppPreferencesRealm?,
         val batches: List<ImportBatchRealm>,
         val activePeriodId: String,
         val currentUserId: String?
     )
 
-    private data class QuaternaryDbBundle(
+    private data class Phase2DbBundle(
+        val departments: List<DepartmentRealm>,
+        val designations: List<DesignationRealm>,
+        val categories: List<EmploymentCategoryRealm>,
         val attendanceDays: List<AttendanceDayRealm>,
-        val attendanceCorrections: List<AttendanceCorrectionRealm>,
-        val employeeReviews: List<EmployeeReviewRealm>,
-        val departmentMeta: List<DepartmentMetaRealm>,
-        val exportHistory: List<ExportHistoryRealm>,
-        val recognitions: List<RecognitionRealm>
+        val corrections: List<AttendanceCorrectionRealm>,
+        val recognitions: List<RecognitionRealm>,
+        val exports: List<ExportJobRealm>
     )
+
+    companion object {
+        private val customRuleSeqRegex = Regex("^RULE-2027-(\\d+)$")
+
+        fun parseRuleRevisionOrder(version: String): Int =
+            customRuleSeqRegex.matchEntire(version.trim())?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+
+        fun decodeDevices(encoded: String, fallbackLabel: String, currentDeviceId: String): List<RegisteredDeviceInfo> {
+            val parsed = encoded.split(";;").mapNotNull { entry ->
+                val p = entry.split("|")
+                if (p.size >= 5) {
+                    RegisteredDeviceInfo(
+                        deviceId = p[0],
+                        shortLabel = p[1],
+                        fullDescription = p[2],
+                        lastActiveLabel = p[3],
+                        isCurrentDevice = p[4].toBoolean()
+                    )
+                } else null
+            }
+            return parsed.ifEmpty {
+                listOf(
+                    RegisteredDeviceInfo(
+                        deviceId = currentDeviceId,
+                        shortLabel = fallbackLabel.ifBlank { "This phone" },
+                        fullDescription = fallbackLabel.ifBlank { "This registered Android device" },
+                        lastActiveLabel = "Active now",
+                        isCurrentDevice = true
+                    )
+                )
+            }
+        }
+
+        fun encodeDevices(devices: List<RegisteredDeviceInfo>): String =
+            devices.joinToString(";;") { d ->
+                "${d.deviceId}|${d.shortLabel.replace("|", " ")}|${d.fullDescription.replace("|", " ")}|${d.lastActiveLabel}|${d.isCurrentDevice}"
+            }
+
+        fun decodeAndSaveAvatar(context: Context, staffId: String, uri: Uri): String? = runCatching {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, boundsOpts)
+            }
+            if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return null
+
+            var sample = 1
+            val maxDim = 512
+            while (boundsOpts.outWidth / sample > maxDim * 2 || boundsOpts.outHeight / sample > maxDim * 2) {
+                sample *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: return null
+
+            val scale = minOf(maxDim.toFloat() / decoded.width, maxDim.toFloat() / decoded.height, 1f)
+            val finalBitmap = if (scale < 1f) {
+                Bitmap.createScaledBitmap(
+                    decoded,
+                    (decoded.width * scale).toInt().coerceAtLeast(1),
+                    (decoded.height * scale).toInt().coerceAtLeast(1),
+                    true
+                ).also { if (it !== decoded) decoded.recycle() }
+            } else {
+                decoded
+            }
+
+            val dir = File(context.filesDir, "avatars").apply { mkdirs() }
+            val dest = File(dir, "${staffId}_${System.currentTimeMillis()}.jpg")
+            FileOutputStream(dest).use { out ->
+                finalBitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)
+            }
+            finalBitmap.recycle()
+            dest.takeIf { it.exists() && it.length() > 0L }?.absolutePath
+        }.getOrNull()
+    }
 }
