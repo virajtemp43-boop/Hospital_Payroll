@@ -181,7 +181,7 @@ fun HospitalWayStripe() {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(7.dp)
+            .height(3.dp)
     ) {
         Box(Modifier.weight(1f).fillMaxHeight().background(Color(0xFF2BB3A3)))
         Box(Modifier.weight(1f).fillMaxHeight().background(Color(0xFF8E6CC0)))
@@ -256,82 +256,64 @@ fun TactileButton(
     val reducedMotion = LocalReducedMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val pressOffset = if (pressed && enabled && !reducedMotion) 3.dp else 0.dp
+    val scaleFactor = if (pressed && enabled && !reducedMotion) 0.985f else 1f
 
     val bgColor = when (style) {
         TactileButtonStyle.PRIMARY -> colors.primary
         TactileButtonStyle.SECONDARY -> colors.card
-        TactileButtonStyle.DANGER -> colors.card
+        TactileButtonStyle.DANGER -> colors.redBg
     }
     val fgColor = when (style) {
         TactileButtonStyle.PRIMARY -> colors.onPrimary
         TactileButtonStyle.SECONDARY -> colors.primary
         TactileButtonStyle.DANGER -> colors.red
     }
-    val shadowColor = when (style) {
-        TactileButtonStyle.PRIMARY -> colors.primaryShadow
-        TactileButtonStyle.SECONDARY -> colors.secondaryShadow
-        TactileButtonStyle.DANGER -> colors.dangerShadow
-    }
     val borderStroke = when (style) {
         TactileButtonStyle.PRIMARY -> null
-        TactileButtonStyle.SECONDARY -> BorderStroke(2.dp, colors.primary)
-        TactileButtonStyle.DANGER -> BorderStroke(2.dp, colors.red)
+        TactileButtonStyle.SECONDARY -> BorderStroke(1.5.dp, colors.primary)
+        TactileButtonStyle.DANGER -> BorderStroke(1.5.dp, colors.red.copy(alpha = 0.7f))
     }
 
-    Box(
+    Surface(
         modifier = modifier
-            .heightIn(min = 52.dp)
+            .scale(scaleFactor)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(10.dp))
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = ripple(),
+                role = Role.Button,
+                onClick = onClick
+            ),
+        shape = RoundedCornerShape(10.dp),
+        color = if (enabled) bgColor else bgColor.copy(alpha = 0.45f),
+        border = borderStroke,
+        shadowElevation = if (style == TactileButtonStyle.PRIMARY && enabled && !pressed) 2.dp else 0.dp
     ) {
-        if (enabled && (!pressed || reducedMotion)) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .padding(top = 4.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(shadowColor)
-            )
-        }
-        Surface(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .padding(top = pressOffset, bottom = 4.dp - pressOffset)
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(
-                    enabled = enabled,
-                    interactionSource = interactionSource,
-                    indication = null,
-                    role = Role.Button,
-                    onClick = onClick
-                ),
-            shape = RoundedCornerShape(10.dp),
-            color = if (enabled) bgColor else bgColor.copy(alpha = 0.45f),
-            border = borderStroke
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (leadingIcon != null) {
-                    Icon(
-                        imageVector = leadingIcon,
-                        contentDescription = null,
-                        tint = if (enabled) fgColor else fgColor.copy(alpha = 0.55f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                }
-                Text(
-                    text = text,
-                    color = if (enabled) fgColor else fgColor.copy(alpha = 0.55f),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    textAlign = TextAlign.Center
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = if (enabled) fgColor else fgColor.copy(alpha = 0.55f),
+                    modifier = Modifier.size(18.dp)
                 )
+                Spacer(Modifier.width(8.dp))
             }
+            Text(
+                text = text,
+                color = if (enabled) fgColor else fgColor.copy(alpha = 0.55f),
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }

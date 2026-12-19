@@ -593,6 +593,13 @@ class MainViewModel(
         }
     }
 
+    fun acknowledgeNotice(noticeId: String, onResult: (ActionResult) -> Unit) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(repository.acknowledgeNotice(snap, noticeId))
+        }
+    }
+
     companion object {
         fun factory(repository: PayrollRepository): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {

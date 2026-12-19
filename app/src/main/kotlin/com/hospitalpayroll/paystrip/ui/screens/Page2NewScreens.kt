@@ -54,9 +54,17 @@ fun AttendanceCalendarScreen(
     val colors = LocalPayStripColors.current
     val user = snapshot.currentUser ?: return
     val isReviewer = user.role == UserRole.OPERATOR || user.role == UserRole.APPROVER
-    var monthIndex by remember { mutableIntStateOf(0) } // 0 = Nov 2026, 1 = Dec 2026
-    val periodId = if (monthIndex == 0) "2026-11" else "2026-12"
-    val periodTitle = if (monthIndex == 0) "November 2026" else "December 2026 (1–15)"
+    var monthIndex by remember { mutableIntStateOf(1) } // 0 = Oct 2026, 1 = Nov 2026, 2 = Dec 2026
+    val periodId = when (monthIndex) {
+        0 -> "2026-10"
+        1 -> "2026-11"
+        else -> "2026-12"
+    }
+    val periodTitle = when (monthIndex) {
+        0 -> "October 2026"
+        1 -> "November 2026"
+        else -> "December 2026 (1–15)"
+    }
     val targetEmployeeId = if (user.role == UserRole.EMPLOYEE) user.staffId else "HSP-1014"
     val targetEmployeeName = snapshot.employees.firstOrNull { it.employeeId == targetEmployeeId }?.fullName ?: user.fullName
 
@@ -65,7 +73,11 @@ fun AttendanceCalendarScreen(
             .filter { it.employeeId == targetEmployeeId && it.periodId == periodId }
             .associateBy { it.dateIso }
     }
-    val ym = if (monthIndex == 0) YearMonth.of(2026, 11) else YearMonth.of(2026, 12)
+    val ym = when (monthIndex) {
+        0 -> YearMonth.of(2026, 10)
+        1 -> YearMonth.of(2026, 11)
+        else -> YearMonth.of(2026, 12)
+    }
     val pendingDates = remember(snapshot.attendanceCorrections, targetEmployeeId) {
         snapshot.attendanceCorrections
             .filter { it.employeeId == targetEmployeeId && it.status == CorrectionRequestStatus.UNDER_REVIEW }
@@ -117,14 +129,14 @@ fun AttendanceCalendarScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    IconButton(onClick = { monthIndex = if (monthIndex == 0) 1 else 0 }) {
+                    IconButton(onClick = { monthIndex = (monthIndex + 2) % 3 }) {
                         Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous month", tint = colors.primary)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(periodTitle, style = PayStripTypography.SectionTitle, color = colors.ink)
                         Text("$targetEmployeeName ($targetEmployeeId)", style = PayStripTypography.Caption, color = colors.muted)
                     }
-                    IconButton(onClick = { monthIndex = if (monthIndex == 0) 1 else 0 }) {
+                    IconButton(onClick = { monthIndex = (monthIndex + 1) % 3 }) {
                         Icon(Icons.Rounded.ChevronRight, contentDescription = "Next month", tint = colors.primary)
                     }
                 }
@@ -933,14 +945,25 @@ fun ExportCenterScreen(
     val exportTypes = listOf(
         "Payroll register",
         "Employee directory",
+        "Attendance summary",
+        "Daily attendance detail",
+        "Department summary",
+        "Payslip bundle",
         "Bank advice summary",
         "Exceptions report",
+        "Import batch report",
         "Salary revisions",
         "Audit report"
     )
     var typeIdx by remember { mutableIntStateOf(0) }
+    var periodIdx by remember { mutableIntStateOf(0) }
+    val periods = listOf("December 2026 (draft)" to "2026-12", "November 2026" to "2026-11", "October 2026" to "2026-10")
     var deptIdx by remember { mutableIntStateOf(0) }
     val depts = listOf("All departments") + Department.entries.map { it.displayName }
+    var scopeIdx by remember { mutableIntStateOf(0) }
+    val scopes = listOf("Active", "Archived", "All")
+    var sortIdx by remember { mutableIntStateOf(0) }
+    val sorts = listOf("Employee ID", "Name", "Department", "Net pay")
     var formatIdx by remember { mutableIntStateOf(0) }
     val formats = listOf("CSV", "PDF")
     var maskSensitive by remember { mutableStateOf(true) }
@@ -955,10 +978,31 @@ fun ExportCenterScreen(
     var selectedHistory by remember { mutableStateOf<ExportHistoryRecord?>(null) }
     var banner by remember { mutableStateOf<Pair<String, TagTone>?>(null) }
 
-    val filteredResults = remember(snapshot.activeSummary, deptIdx) {
-        snapshot.activeSummary.employeeResults.filter {
-            deptIdx == 0 || it.employee.department.displayName == depts[deptIdx]
+    val selectedPeriodId = periods[periodIdx].second
+    val scopedEmployees = remember(snapshot.employees, deptIdx, scopeIdx) {
+        snapshot.employees.filter { emp ->
+            val matchesDept = deptIdx == 0 || emp.department.displayName == depts[deptIdx]
+            val matchesScope = when (scopeIdx) {
+                0 -> !emp.archived
+                1 -> emp.archived
+                else -> true
+            }
+            matchesDept && matchesScope
         }
+    }
+    val scopedIds = remember(scopedEmployees) { scopedEmployees.map { it.employeeId }.toSet() }
+
+    val filteredResults = remember(snapshot.activeSummary, scopedIds, sortIdx) {
+        snapshot.activeSummary.employeeResults
+            .filter { it.employee.employeeId in scopedIds }
+            .let { list ->
+                when (sortIdx) {
+                    1 -> list.sortedBy { it.employee.fullName }
+                    2 -> list.sortedBy { it.employee.department.displayName }
+                    3 -> list.sortedByDescending { it.netPayable }
+                    else -> list.sortedBy { it.employee.employeeId }
+                }
+            }
     }
 
     val headers = buildList {
@@ -970,27 +1014,59 @@ fun ExportCenterScreen(
         if (incBank) add("Bank_PAN")
     }.ifEmpty { listOf("Employee_ID", "Name") }
 
-    val exportRows: List<List<String>> = remember(typeIdx, filteredResults, snapshot, maskSensitive, headers, includePaise) {
+    val exportRows: List<List<String>> = remember(typeIdx, selectedPeriodId, filteredResults, scopedEmployees, snapshot, maskSensitive, headers, sortIdx, includePaise) {
         when (typeIdx) {
-            1 -> snapshot.employees.filter { !it.archived && (deptIdx == 0 || it.department.displayName == depts[deptIdx]) }.map { e ->
+            1 -> scopedEmployees.let { list ->
+                when (sortIdx) {
+                    1 -> list.sortedBy { it.fullName }
+                    2 -> list.sortedBy { it.department.displayName }
+                    3 -> list.sortedByDescending { it.recurringGross }
+                    else -> list.sortedBy { it.employeeId }
+                }
+            }.map { e ->
                 headers.map { h ->
                     when (h) {
                         "Employee_ID" -> e.employeeId
                         "Name" -> e.fullName
                         "Department" -> e.department.displayName
-                        "Status" -> e.category.displayName
+                        "Status" -> if (e.archived) "Archived" else e.category.displayName
                         "Net_INR" -> MoneyFormatter.formatInr(e.recurringGross, includePaise)
                         else -> if (maskSensitive) "${e.maskedBankAccount} / ${e.maskedPan}" else "${e.maskedBankAccount} / Verified"
                     }
                 }
             }
-            3 -> filteredResults.filter { it.readiness != EmployeeReadiness.READY }.map { r ->
+            2 -> scopedEmployees.map { emp ->
+                val days = snapshot.attendanceDays.filter { it.employeeId == emp.employeeId && it.periodId == selectedPeriodId }
+                listOf(
+                    emp.employeeId,
+                    emp.fullName,
+                    emp.department.displayName,
+                    days.count { it.state == AttendanceDayState.PRESENT }.toString(),
+                    days.count { it.state == AttendanceDayState.PAID_LEAVE || it.state == AttendanceDayState.UNPAID_LEAVE }.toString(),
+                    days.count { it.state == AttendanceDayState.ABSENT }.toString(),
+                    days.count { it.state == AttendanceDayState.NOT_RECORDED }.toString()
+                )
+            }
+            3 -> snapshot.attendanceDays
+                .filter { it.periodId == selectedPeriodId && it.employeeId in scopedIds }
+                .sortedWith(compareBy({ it.employeeId }, { it.dateIso }))
+                .map { d -> listOf(d.employeeId, d.dateIso, d.state.displayName, d.sourceLabel, d.verificationLabel) }
+            4 -> snapshot.activeSummary.departmentTotals
+                .filter { deptIdx == 0 || it.department.displayName == depts[deptIdx] }
+                .map { d -> listOf(d.department.displayName, d.staffCount.toString(), MoneyFormatter.formatInr(d.netPayable, includePaise)) }
+            5 -> snapshot.allPayslips
+                .filter { it.periodId == selectedPeriodId && it.employeeId in scopedIds }
+                .map { s -> listOf(s.employeeId, s.employeeName, s.periodLabel, MoneyFormatter.formatInr(s.grossEarnings, includePaise), MoneyFormatter.formatInr(s.netPayable, includePaise), s.paymentStatus.displayName) }
+            7 -> filteredResults.filter { it.readiness != EmployeeReadiness.READY }.map { r ->
                 listOf(r.employee.employeeId, r.employee.fullName, r.employee.department.displayName, r.readiness.displayName, r.readinessReason, r.exceptionResolverRole ?: "Operator")
             }
-            4 -> snapshot.revisions.map { rev ->
+            8 -> snapshot.importBatches.map { b ->
+                listOf(b.batchId, b.fileName, b.periodId, b.acceptedCount.toString(), b.warningCount.toString(), b.rejectedCount.toString(), b.uploadedBy)
+            }
+            9 -> snapshot.revisions.filter { it.employeeId in scopedIds }.map { rev ->
                 listOf(rev.employeeId, rev.componentName, MoneyFormatter.formatInr(rev.previousAmount, includePaise), MoneyFormatter.formatInr(rev.newAmount, includePaise), rev.effectiveFrom?.toString() ?: "Missing", if (rev.approved) "Approved" else "Pending")
             }
-            5 -> snapshot.auditEvents.map { ev ->
+            10 -> snapshot.auditEvents.map { ev ->
                 listOf(ev.id, ev.actorName, ev.actionTitle, ev.timestampLabel, ev.referenceId, ev.category.displayName)
             }
             else -> filteredResults.map { r ->
@@ -1009,9 +1085,14 @@ fun ExportCenterScreen(
     }
 
     val effectiveHeaders = when (typeIdx) {
-        3 -> listOf("Employee_ID", "Name", "Department", "Status", "Reason", "Resolver")
-        4 -> listOf("Employee_ID", "Component", "Previous", "New", "Effective", "Status")
-        5 -> listOf("Audit_ID", "Actor", "Action", "When", "Reference", "Category")
+        2 -> listOf("Employee_ID", "Name", "Department", "Present", "Leave", "Absent", "Not_Recorded")
+        3 -> listOf("Employee_ID", "Date", "State", "Source", "Verification")
+        4 -> listOf("Department", "Included_Staff", "Net_Payable")
+        5 -> listOf("Employee_ID", "Name", "Period", "Gross", "Net_Pay", "Payment")
+        7 -> listOf("Employee_ID", "Name", "Department", "Status", "Reason", "Resolver")
+        8 -> listOf("Batch_ID", "File", "Period", "Accepted", "Warning", "Rejected", "By")
+        9 -> listOf("Employee_ID", "Component", "Previous", "New", "Effective", "Status")
+        10 -> listOf("Audit_ID", "Actor", "Action", "When", "Reference", "Category")
         else -> headers
     }
 
@@ -1072,7 +1153,16 @@ fun ExportCenterScreen(
             when (tab) {
                 0 -> {
                     PayStripDropdownField("What to export", exportTypes[typeIdx], exportTypes) { typeIdx = it }
+                    PayStripDropdownField("Pay period", periods[periodIdx].first, periods.map { it.first }) { periodIdx = it }
                     PayStripDropdownField("Department", depts[deptIdx], depts) { deptIdx = it }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            PayStripDropdownField("Employees", scopes[scopeIdx], scopes) { scopeIdx = it }
+                        }
+                        Box(modifier = Modifier.weight(1f)) {
+                            PayStripDropdownField("Sort by", sorts[sortIdx], sorts) { sortIdx = it }
+                        }
+                    }
                     PayStripDropdownField("Format", formats[formatIdx], formats) { formatIdx = it }
                     SectionBox {
                         Row(
@@ -1091,7 +1181,7 @@ fun ExportCenterScreen(
                 }
 
                 1 -> {
-                    if (typeIdx == 0 || typeIdx == 1 || typeIdx == 2) {
+                    if (typeIdx == 0 || typeIdx == 1 || typeIdx == 6) {
                         CrossSectionHeader("Select fields")
                         SectionBox {
                             FieldToggleRow("Employee ID", incId) { incId = it }

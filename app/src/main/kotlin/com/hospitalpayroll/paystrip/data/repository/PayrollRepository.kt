@@ -1463,6 +1463,27 @@ class PayrollRepository(
         }
     }
 
+    suspend fun acknowledgeNotice(snapshot: PayrollAppSnapshot, noticeId: String): ActionResult {
+        val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
+        val entity = realm.query<NoticeRealm>("id == $0", noticeId).first().find()
+            ?: return ActionResult.Failure("Notice not found.")
+        realm.write {
+            findLatest(entity)?.apply {
+                isRead = true
+                acknowledged = true
+            }
+        }
+        recordAudit(
+            actorName = actor.fullName,
+            actionTitle = "Acknowledged notice: ${entity.title}",
+            periodLabel = snapshot.activePeriod.label,
+            referenceId = noticeId,
+            category = AuditCategory.ACCESS,
+            detailNote = "Read confirmation recorded"
+        )
+        return ActionResult.Success("Confirmed: ${entity.title}.")
+    }
+
     suspend fun recordExportAudit(snapshot: PayrollAppSnapshot, what: String, ref: String) {
         val actorName = snapshot.currentUser?.fullName ?: "Staff"
         recordAudit(

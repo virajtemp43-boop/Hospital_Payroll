@@ -517,7 +517,9 @@ fun ArrearsScreen(
     }
 
     if (showNewSheet) {
-        val emp = snapshot.employees.getOrNull(selectedEmpIdx)
+        val activeEmployees = snapshot.employees.filter { !it.archived }
+        val safeIdx = selectedEmpIdx.coerceIn(0, (activeEmployees.size - 1).coerceAtLeast(0))
+        val emp = activeEmployees.getOrNull(safeIdx)
         ModalBottomSheet(onDismissRequest = { showNewSheet = false }, containerColor = colors.card) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding(),
@@ -527,7 +529,7 @@ fun ArrearsScreen(
                 PayStripDropdownField(
                     label = "Employee",
                     selectedText = emp?.let { "${it.fullName}, ${it.employeeId}" } ?: "",
-                    options = snapshot.employees.map { "${it.fullName}, ${it.employeeId}" },
+                    options = activeEmployees.map { "${it.fullName}, ${it.employeeId}" },
                     onSelect = { selectedEmpIdx = it }
                 )
                 PayStripDropdownField(

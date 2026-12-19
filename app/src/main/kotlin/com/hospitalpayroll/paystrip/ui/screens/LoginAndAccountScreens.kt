@@ -228,6 +228,7 @@ fun ProfileScreen(
     }
 
     var showSignOutSheet by remember { mutableStateOf(false) }
+    var showDeviceSheet by remember { mutableStateOf(false) }
     var showEditIdentitySheet by remember { mutableStateOf(false) }
     var showQrSheet by remember { mutableStateOf(false) }
     var showPasswordSheet by remember { mutableStateOf(false) }
@@ -326,6 +327,22 @@ fun ProfileScreen(
                 )
             }
 
+            if (!user.photoPath.isNullOrBlank()) {
+                TactileButton(
+                    text = "Remove photo, use hospital avatar",
+                    style = TactileButtonStyle.SECONDARY,
+                    leadingIcon = Icons.Rounded.HideImage,
+                    onClick = {
+                        viewModel.updateOwnProfile(user.fullName, user.email, user.phone, clearPhoto = true) { res ->
+                            statusBanner = when (res) {
+                                is ActionResult.Success -> "Photo removed; hospital avatar restored." to TagTone.READY
+                                is ActionResult.Failure -> res.message to TagTone.BLOCKED
+                            }
+                        }
+                    }
+                )
+            }
+
             CrossSectionHeader("My identity details")
             SectionBox {
                 KeyValueRow("Staff code", user.staffId, showTopDivider = false, useMonospaceValue = true)
@@ -337,14 +354,17 @@ fun ProfileScreen(
             CrossSectionHeader("Registered devices")
             SectionBox {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button) { showDeviceSheet = true }
+                        .padding(vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = colors.primary)
                     Column(modifier = Modifier.weight(1f)) {
                         Text(user.deviceLabel, style = PayStripTypography.BodyBold, color = colors.ink)
-                        Text("Device ID: ${snapshot.deviceId}", style = PayStripTypography.Caption, color = colors.muted)
+                        Text("Device ID: ${snapshot.deviceId} • Active now", style = PayStripTypography.Caption, color = colors.muted)
                     }
                     HospitalTag("This phone", TagTone.READY)
                 }
@@ -478,6 +498,36 @@ fun ProfileScreen(
                     })
                 }
                 TactileButton("Cancel", style = TactileButtonStyle.SECONDARY, onClick = { showEditIdentitySheet = false })
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
+
+    if (showDeviceSheet) {
+        ModalBottomSheet(onDismissRequest = { showDeviceSheet = false }, containerColor = colors.card) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(user.deviceLabel, style = PayStripTypography.PageTitle, color = colors.ink)
+                SectionBox {
+                    KeyValueRow("Device ID", snapshot.deviceId, showTopDivider = false, useMonospaceValue = true)
+                    KeyValueRow("Account", "${user.fullName} (${user.staffId})")
+                    KeyValueRow("Session status", "Active now")
+                }
+                TactileButton(
+                    text = "Sign out this device",
+                    style = TactileButtonStyle.DANGER,
+                    onClick = {
+                        showDeviceSheet = false
+                        viewModel.signOut()
+                        onSignedOut()
+                    }
+                )
+                TactileButton("Close", style = TactileButtonStyle.SECONDARY, onClick = { showDeviceSheet = false })
                 Spacer(Modifier.height(8.dp))
             }
         }
@@ -872,6 +922,7 @@ private fun SettingCheckRow(
 /**
  * Screen 20: Notices
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NoticesScreen(
     snapshot: PayrollAppSnapshot,
@@ -881,8 +932,18 @@ fun NoticesScreen(
     onNavigateTarget: (String) -> Unit
 ) {
     val colors = LocalPayStripColors.current
+    val role = snapshot.currentUser?.role
     val actionNeeded = snapshot.notices.filter { it.isActionNeeded }
     val infoNotices = snapshot.notices.filter { !it.isActionNeeded }
+    var selectedNotice by remember { mutableStateOf<AppNoticeRecord?>(null) }
+    var banner by remember { mutableStateOf<Pair<String, TagTone>?>(null) }
+
+    fun canOpenTarget(target: String): Boolean = when (target) {
+        "exceptions", "preview" -> role == UserRole.OPERATOR || role == UserRole.APPROVER
+        "users" -> role == UserRole.ADMIN
+        "my_payslips", "calendar" -> role != null
+        else -> false
+    }
 
     Scaffold(
         containerColor = colors.background,
@@ -904,62 +965,107 @@ fun NoticesScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            CrossSectionHeader("Action needed")
-            SectionBox {
-                actionNeeded.forEachIndexed { idx, notice ->
-                    if (idx > 0) HorizontalDivider(color = colors.line)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .clickable(role = Role.Button) { onNavigateTarget(notice.targetRoute) }
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(notice.title, style = PayStripTypography.BodyBold, color = colors.ink)
-                            Text(notice.subtitle, style = PayStripTypography.Caption, color = colors.muted)
-                        }
-                        when (notice.statusTag) {
-                            "Blocked" -> HospitalTag("Blocked", TagTone.BLOCKED)
-                            "Pending" -> HospitalTag("Pending", TagTone.PENDING)
-                            else -> Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
+            if (banner != null) StatusNoteBanner(banner!!.first, banner!!.second)
+
+            if (actionNeeded.isNotEmpty()) {
+                CrossSectionHeader("Action needed")
+                SectionBox {
+                    actionNeeded.forEachIndexed { idx, notice ->
+                        if (idx > 0) HorizontalDivider(color = colors.line)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .clickable(role = Role.Button) { selectedNotice = notice }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(notice.title, style = PayStripTypography.BodyBold, color = colors.ink)
+                                Text(notice.subtitle, style = PayStripTypography.Caption, color = colors.muted)
+                            }
+                            when {
+                                notice.acknowledged -> HospitalTag("Confirmed", TagTone.READY)
+                                notice.statusTag == "Blocked" || notice.priority == NoticePriority.URGENT -> HospitalTag(notice.statusTag ?: "Urgent", TagTone.BLOCKED)
+                                notice.statusTag == "Pending" || notice.priority == NoticePriority.IMPORTANT -> HospitalTag(notice.statusTag ?: "Important", TagTone.PENDING)
+                                else -> Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
+                            }
                         }
                     }
                 }
             }
 
-            CrossSectionHeader("Information")
-            SectionBox {
-                infoNotices.forEachIndexed { idx, notice ->
-                    if (idx > 0) HorizontalDivider(color = colors.line)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .clickable(role = Role.Button) { onNavigateTarget(notice.targetRoute) }
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(notice.title, style = PayStripTypography.BodyBold, color = colors.ink)
-                            Text(notice.subtitle, style = PayStripTypography.Caption, color = colors.muted)
-                        }
-                        if (!notice.isRead) {
-                            Text("New", style = PayStripTypography.BodyBold, color = colors.primary)
+            if (infoNotices.isNotEmpty()) {
+                CrossSectionHeader("Information")
+                SectionBox {
+                    infoNotices.forEachIndexed { idx, notice ->
+                        if (idx > 0) HorizontalDivider(color = colors.line)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .clickable(role = Role.Button) { selectedNotice = notice }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(notice.title, style = PayStripTypography.BodyBold, color = colors.ink)
+                                Text(notice.subtitle, style = PayStripTypography.Caption, color = colors.muted)
+                            }
+                            if (notice.acknowledged) {
+                                HospitalTag("Confirmed", TagTone.READY)
+                            } else if (!notice.isRead) {
+                                Text("New", style = PayStripTypography.BodyBold, color = colors.primary)
+                            }
                         }
                     }
                 }
             }
 
             TactileButton(
-                text = "Mark as read",
+                text = "Mark all as read",
                 style = TactileButtonStyle.SECONDARY,
                 leadingIcon = Icons.Rounded.DoneAll,
                 onClick = { viewModel.markAllNoticesRead() }
             )
 
             HospitalSceneBanner()
+        }
+    }
+
+    val sel = selectedNotice
+    if (sel != null) {
+        ModalBottomSheet(onDismissRequest = { selectedNotice = null }, containerColor = colors.card) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(sel.title, style = PayStripTypography.PageTitle, color = colors.ink, modifier = Modifier.weight(1f))
+                    HospitalTag(sel.priority.displayName, if (sel.priority == NoticePriority.URGENT) TagTone.BLOCKED else TagTone.PENDING)
+                }
+                Text(sel.subtitle, style = PayStripTypography.Body, color = colors.ink)
+                if (!sel.acknowledged) {
+                    TactileButton("Confirm I read this", leadingIcon = Icons.Rounded.Check, onClick = {
+                        viewModel.acknowledgeNotice(sel.id) { res ->
+                            selectedNotice = null
+                            banner = when (res) {
+                                is ActionResult.Success -> res.message to TagTone.READY
+                                is ActionResult.Failure -> res.message to TagTone.BLOCKED
+                            }
+                        }
+                    })
+                }
+                if (canOpenTarget(sel.targetRoute)) {
+                    TactileButton("Open related screen", style = TactileButtonStyle.SECONDARY, onClick = {
+                        val target = sel.targetRoute
+                        selectedNotice = null
+                        onNavigateTarget(target)
+                    })
+                }
+                TactileButton("Close", style = TactileButtonStyle.SECONDARY, onClick = { selectedNotice = null })
+                Spacer(Modifier.height(8.dp))
+            }
         }
     }
 }

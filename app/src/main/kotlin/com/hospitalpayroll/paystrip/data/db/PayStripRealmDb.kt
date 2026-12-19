@@ -159,6 +159,59 @@ object PayStripRealmDb {
         if (realm.query<DepartmentMetaRealm>().count().find() == 0L) {
             seedPage2Collections(realm)
         }
+        if (realm.query<AttendanceDayRealm>("periodId == $0", "2026-10").count().find() == 0L) {
+            seedOctoberAttendance(realm)
+        }
+        if (realm.query<EmployeeReviewRealm>("runId == $0", CityCareSeedData.decemberRun.runId).count().find() == 0L) {
+            seedDecemberReviews(realm)
+        }
+    }
+
+    private suspend fun seedOctoberAttendance(realm: Realm) {
+        realm.write {
+            CityCareSeedData.employees.take(12).forEach { emp ->
+                for (day in 1..31) {
+                    val date = java.time.LocalDate.of(2026, 10, day)
+                    val dow = date.dayOfWeek.value
+                    val state = when {
+                        dow == 7 -> com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.WEEKLY_OFF
+                        day == 2 -> com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.PUBLIC_HOLIDAY
+                        day == 14 && emp.employeeId == "HSP-1014" -> com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.PAID_LEAVE
+                        day == 27 && emp.employeeId == "HSP-1014" -> com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.ABSENT
+                        else -> com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.PRESENT
+                    }
+                    copyToRealm(AttendanceDayRealm().apply {
+                        id = "${emp.employeeId}_2026-10-${day.toString().padStart(2, '0')}"
+                        employeeId = emp.employeeId
+                        dateIso = date.toString()
+                        periodId = "2026-10"
+                        stateName = state.name
+                        sourceLabel = if (state == com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.WEEKLY_OFF || state == com.hospitalpayroll.paystrip.domain.model.AttendanceDayState.PUBLIC_HOLIDAY) "Roster rule" else "Payroll import"
+                        verificationLabel = "Verified for October run"
+                    }, UpdatePolicy.ALL)
+                }
+            }
+        }
+    }
+
+    private suspend fun seedDecemberReviews(realm: Realm) {
+        realm.write {
+            val readyEmps = CityCareSeedData.employees.filter { emp ->
+                val inp = CityCareSeedData.decemberInputs.firstOrNull { it.employeeId == emp.employeeId }
+                emp.hasBankAccount && !emp.hasMissingEffectiveDateRevision && inp != null && (inp.payableDays ?: 0) <= 31
+            }
+            readyEmps.take(12).forEach { emp ->
+                copyToRealm(EmployeeReviewRealm().apply {
+                    id = "${CityCareSeedData.decemberRun.runId}_${emp.employeeId}"
+                    runId = CityCareSeedData.decemberRun.runId
+                    employeeId = emp.employeeId
+                    statusName = com.hospitalpayroll.paystrip.domain.model.EmployeeReviewStatus.REVIEWED.name
+                    reviewerName = "Kiran Mehta"
+                    comment = "Inputs reconciled with December draft"
+                    updatedAtLabel = "16 Dec, 15:20"
+                }, UpdatePolicy.ALL)
+            }
+        }
     }
 
     private suspend fun seedPage2Collections(realm: Realm) {
@@ -267,22 +320,7 @@ object PayStripRealmDb {
                 }, UpdatePolicy.ALL)
             }
 
-            // Seed Approver review progress: first 12 ready employees pre-reviewed (matching Page 2 "12 of 41 reviewed")
-            val readyEmps = CityCareSeedData.employees.filter { emp ->
-                val inp = CityCareSeedData.decemberInputs.firstOrNull { it.employeeId == emp.employeeId }
-                emp.hasBankAccount && !emp.hasMissingEffectiveDateRevision && inp != null && (inp.payableDays ?: 0) <= 31
-            }
-            readyEmps.take(12).forEach { emp ->
-                copyToRealm(EmployeeReviewRealm().apply {
-                    id = "PR-2026-12-001_${emp.employeeId}"
-                    runId = "PR-2026-12-001"
-                    employeeId = emp.employeeId
-                    statusName = com.hospitalpayroll.paystrip.domain.model.EmployeeReviewStatus.REVIEWED.name
-                    reviewerName = "Kiran Mehta"
-                    comment = "Inputs reconciled with December draft"
-                    updatedAtLabel = "16 Dec, 15:20"
-                }, UpdatePolicy.ALL)
-            }
+            // Approver review rows are seeded via seedDecemberReviews(realm) using CityCareSeedData.decemberRun.runId
 
             // Seed Export history from Page 2
             listOf(

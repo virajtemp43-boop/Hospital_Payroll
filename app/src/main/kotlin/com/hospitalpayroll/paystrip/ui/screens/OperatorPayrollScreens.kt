@@ -359,7 +359,7 @@ fun PayrollInputsScreen(
     val colors = LocalPayStripColors.current
     val context = LocalContext.current
     var activeTab by remember { mutableIntStateOf(0) }
-    val employeeOptions = snapshot.employees
+    val employeeOptions = remember(snapshot.employees) { snapshot.employees.filter { !it.archived } }
     var selectedEmpIdx by remember { mutableIntStateOf(0) }
     val safeEmpIdx = selectedEmpIdx.coerceIn(0, (employeeOptions.size - 1).coerceAtLeast(0))
     val selectedEmp = employeeOptions.getOrNull(safeEmpIdx)
