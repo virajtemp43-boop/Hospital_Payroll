@@ -16,7 +16,6 @@ captures/
 *.hprof
 
 # Android binaries & signing keys
-*.apk
 *.ap_
 *.aab
 *.dex
