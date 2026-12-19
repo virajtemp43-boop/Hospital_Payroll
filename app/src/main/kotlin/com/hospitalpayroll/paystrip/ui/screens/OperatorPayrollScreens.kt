@@ -864,7 +864,7 @@ fun NewPayrollRunScreen(
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = colors.card,
-                border = BorderStroke(1.dp, colors.border)
+                border = BorderStroke(1.dp, colors.line)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),

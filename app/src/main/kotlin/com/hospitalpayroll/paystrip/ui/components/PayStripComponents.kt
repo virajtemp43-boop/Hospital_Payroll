@@ -108,7 +108,10 @@ fun AttendanceDayState.localizedLabel(): String = when (this) {
     AttendanceDayState.PRESENT -> appStr(R.string.att_present)
     AttendanceDayState.PAID_LEAVE -> appStr(R.string.att_paid_leave)
     AttendanceDayState.UNPAID_LEAVE -> appStr(R.string.att_unpaid_leave)
-    AttendanceDayState.HOLIDAY -> appStr(R.string.att_holiday)
+    AttendanceDayState.ABSENT -> localizedText("Absent", "ગેરહાજર")
+    AttendanceDayState.HALF_DAY -> localizedText("Half day", "અડધો દિવસ")
+    AttendanceDayState.WEEKLY_OFF -> localizedText("Weekly off", "સાપ્તાહિક રજા")
+    AttendanceDayState.PUBLIC_HOLIDAY -> appStr(R.string.att_holiday)
     AttendanceDayState.NOT_RECORDED -> appStr(R.string.att_not_recorded)
 }
 
@@ -116,6 +119,7 @@ fun AttendanceDayState.localizedLabel(): String = when (this) {
 fun PayslipPaymentStatus.localizedLabel(): String = when (this) {
     PayslipPaymentStatus.PAID -> if (LocalLanguageCode.current == "gu") "ચૂકવાયેલ" else displayName
     PayslipPaymentStatus.NOT_PAID -> if (LocalLanguageCode.current == "gu") "બાકી" else displayName
+    PayslipPaymentStatus.NOT_DUE -> if (LocalLanguageCode.current == "gu") "દેવું બાકી નથી" else displayName
 }
 
 @Composable
