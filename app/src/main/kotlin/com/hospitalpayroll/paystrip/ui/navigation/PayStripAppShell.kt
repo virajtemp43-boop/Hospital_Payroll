@@ -134,7 +134,7 @@ private fun PayStripShell(
     var activePopupNotice by remember { mutableStateOf<AppNoticeRecord?>(null) }
     val dismissedPopupInSession = remember { mutableStateListOf<String>() }
 
-    LaunchedEffect(user?.userId, snap.notices, snap.dismissedNoticeIds) {
+    LaunchedEffect(user?.userId, user?.activeRole, snap.notices, snap.dismissedNoticeIds) {
         if (user != null) {
             val relevant = snap.noticesForCurrentUser()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -171,12 +171,6 @@ private fun PayStripShell(
             UserRole.OPERATOR -> listOf(
                 BottomNavItem(Routes.PAYROLL_RUN, R.string.nav_payroll, Icons.Rounded.ReceiptLong),
                 BottomNavItem(Routes.EMPLOYEES, R.string.nav_employees, Icons.Rounded.Groups),
-                BottomNavItem(Routes.REPORTS, R.string.nav_reports, Icons.Rounded.BarChart),
-                BottomNavItem(Routes.PROFILE, R.string.nav_account, Icons.Rounded.Badge)
-            )
-            UserRole.APPROVER -> listOf(
-                BottomNavItem(Routes.APPROVE, R.string.nav_review, Icons.Rounded.VerifiedUser),
-                BottomNavItem(Routes.EXPORT_CENTER, R.string.nav_exports, Icons.Rounded.TableView),
                 BottomNavItem(Routes.REPORTS, R.string.nav_reports, Icons.Rounded.BarChart),
                 BottomNavItem(Routes.PROFILE, R.string.nav_account, Icons.Rounded.Badge)
             )
@@ -286,21 +280,33 @@ private fun PayStripShell(
                                 onOpenNotices = { navController.navigate(Routes.NOTICES) },
                                 onOpenSettings = { navController.navigate(Routes.APP_SETTINGS) },
                                 onOpenNewRun = { navController.navigate(Routes.NEW_RUN) },
-                                onOpenInputs = { navController.navigate(Routes.ADD_INPUTS) },
+                                onOpenInputs = { eid -> navController.navigate(Routes.addInputs(eid)) },
                                 onOpenArrears = { navController.navigate(Routes.ARREARS) },
                                 onOpenPayments = { navController.navigate(Routes.PAYMENTS) },
                                 onOpenQuestions = { navController.navigate(Routes.PAY_QUESTIONS) },
                                 onOpenPreview = { navController.navigate(Routes.PREVIEW) },
+                                onOpenFinalize = { navController.navigate(Routes.FINALIZE_LOCK) },
                                 onOpenExceptions = { navController.navigate(Routes.EXCEPTIONS) },
                                 onOpenEmployeeRecord = { eid -> navController.navigate(Routes.employeeRecord(eid)) }
                             )
                         }
 
                         // Screen 02: Add inputs
-                        composable(Routes.ADD_INPUTS) {
+                        composable(
+                            route = Routes.ADD_INPUTS,
+                            arguments = listOf(
+                                navArgument("empId") {
+                                    type = NavType.StringType
+                                    nullable = true
+                                    defaultValue = null
+                                }
+                            )
+                        ) { entry ->
+                            val empIdArg = entry.arguments?.getString("empId")
                             PayrollInputsScreen(
                                 snapshot = snap,
                                 viewModel = viewModel,
+                                initialEmployeeId = empIdArg,
                                 onBack = { navController.popBackStack() },
                                 onOpenNotices = { navController.navigate(Routes.NOTICES) },
                                 onOpenSettings = { navController.navigate(Routes.APP_SETTINGS) },
@@ -308,26 +314,13 @@ private fun PayStripShell(
                             )
                         }
 
-                        // Screen 03: Approver Home
-                        composable(Routes.APPROVE) {
-                            ApprovePayrollScreen(
-                                snapshot = snap,
-                                viewModel = viewModel,
-                                onOpenNotices = { navController.navigate(Routes.NOTICES) },
-                                onOpenSettings = { navController.navigate(Routes.APP_SETTINGS) },
-                                onOpenExceptions = { navController.navigate(Routes.EXCEPTIONS) },
-                                onOpenFinalize = { navController.navigate(Routes.FINALIZE_LOCK) },
-                                onOpenEmployeeDetail = { eid -> navController.navigate(Routes.approverEmployeeDetail(eid)) },
-                                onOpenArrears = { navController.navigate(Routes.ARREARS) }
-                            )
-                        }
-
+                        // Screen 03: Operator Employee Calculation Detail & Variance
                         composable(
-                            route = Routes.APPROVER_EMPLOYEE_DETAIL,
+                            route = Routes.OPERATOR_PAYROLL_DETAIL,
                             arguments = listOf(navArgument("id") { type = NavType.StringType })
                         ) { entry ->
                             val eid = entry.arguments?.getString("id").orEmpty()
-                            ApproverEmployeeDetailScreen(
+                            OperatorPayrollDetailScreen(
                                 employeeId = eid,
                                 snapshot = snap,
                                 viewModel = viewModel,
@@ -405,6 +398,13 @@ private fun PayStripShell(
                                 onOpenNoticeComposer = { navController.navigate(Routes.NOTICE_COMPOSER) },
                                 onOpenExportCenter = { navigateTop(Routes.EXPORT_CENTER) },
                                 onOpenCalculationAudit = { navController.navigate(Routes.CALCULATION_AUDIT) },
+                                onOpenPayments = { navController.navigate(Routes.PAYMENTS) },
+                                onOpenPayrollRun = { navController.navigate(Routes.PAYROLL_RUN) },
+                                onOpenPayrollInputs = { navController.navigate(Routes.addInputs()) },
+                                onOpenFinalizeLock = { navController.navigate(Routes.FINALIZE_LOCK) },
+                                onOpenExceptions = { navController.navigate(Routes.EXCEPTIONS) },
+                                onOpenArrears = { navController.navigate(Routes.ARREARS) },
+                                onOpenPayQuestions = { navController.navigate(Routes.PAY_QUESTIONS) },
                                 onOpenReports = { navController.navigate(Routes.REPORTS) },
                                 onOpenRecognition = { navController.navigate(Routes.RECOGNITION) },
                                 onOpenAbout = { navController.navigate(Routes.ABOUT_DEVELOPER) }
@@ -511,7 +511,13 @@ private fun PayStripShell(
                                 onOpenCalendar = { navigateTop(Routes.ATTENDANCE_CALENDAR) },
                                 onOpenPayslipArchive = { navigateTop(Routes.PAYSLIP_ARCHIVE) },
                                 onOpenRecognition = { navController.navigate(Routes.RECOGNITION) },
-                                onOpenAccount = { navigateTop(Routes.PROFILE) }
+                                onOpenAccount = { navigateTop(Routes.PROFILE) },
+                                onOpenPayrollInputs = { navController.navigate(Routes.addInputs()) },
+                                onOpenFinalizeLock = { navController.navigate(Routes.FINALIZE_LOCK) },
+                                onOpenPayments = { navController.navigate(Routes.PAYMENTS) },
+                                onOpenReports = { navController.navigate(Routes.REPORTS) },
+                                onOpenExportCenter = { navController.navigate(Routes.EXPORT_CENTER) },
+                                onOpenAuditLog = { navController.navigate(Routes.AUDIT_LOG) }
                             )
                         }
 
@@ -668,8 +674,7 @@ private fun PayStripShell(
                                         "preview" -> navController.navigate(Routes.PREVIEW)
                                         "users" -> navController.navigate(Routes.USERS_ROLES)
                                         "my_payslips" -> navController.navigate(Routes.MY_PAYSLIPS)
-                                        "approve" -> navController.navigate(Routes.APPROVE)
-                                        "finalize" -> navController.navigate(Routes.FINALIZE_LOCK)
+                                        "approve", "finalize" -> navController.navigate(Routes.FINALIZE_LOCK)
                                         "payroll_run" -> navController.navigate(Routes.PAYROLL_RUN)
                                         "attendance_calendar" -> navController.navigate(Routes.ATTENDANCE_CALENDAR)
                                         "pay_questions" -> navController.navigate(Routes.PAY_QUESTIONS)
@@ -691,8 +696,9 @@ private fun PayStripShell(
                                 onOpenNotices = { navController.navigate(Routes.NOTICES) },
                                 onOpenSettings = { navController.navigate(Routes.APP_SETTINGS) },
                                 onOpenExceptions = { navController.navigate(Routes.EXCEPTIONS) },
-                                onOpenInputs = { navController.navigate(Routes.ADD_INPUTS) },
-                                onSentToApproval = { /* Feedback banner shown in screen */ }
+                                onOpenInputs = { navController.navigate(Routes.addInputs()) },
+                                onOpenEmployeeDetail = { eid -> navController.navigate(Routes.operatorPayrollDetail(eid)) },
+                                onOpenFinalize = { navController.navigate(Routes.FINALIZE_LOCK) }
                             )
                         }
 
@@ -786,8 +792,7 @@ private fun PayStripShell(
                                             "preview" -> Routes.PREVIEW
                                             "users" -> Routes.USERS_ROLES
                                             "my_payslips" -> Routes.MY_PAYSLIPS
-                                            "approve" -> Routes.APPROVE
-                                            "finalize" -> Routes.FINALIZE_LOCK
+                                            "approve", "finalize" -> Routes.FINALIZE_LOCK
                                             "payroll_run" -> Routes.PAYROLL_RUN
                                             "attendance_calendar" -> Routes.ATTENDANCE_CALENDAR
                                             "pay_questions" -> Routes.PAY_QUESTIONS

@@ -1,283 +1,255 @@
-# The Pay Strip — Hospital Employee Payroll Management System
+<div align="center">
 
-<p>
-  <strong>Offline-First Android Payroll Platform</strong> built with <strong>Kotlin</strong>, <strong>Jetpack Compose Material 3</strong>, <strong>MongoDB Realm Kotlin</strong>, and <strong>Android Keystore Cryptography</strong> for <strong>City Care Hospital</strong> (48 seeded staff across 6 departments).
-</p>
+# 🏥 The Pay Strip — Hospital Employee Payroll Management System
 
-> Strictly scoped to hospital payroll administration—staff master records, daily attendance, CSV/XLSX imports, exception resolution, rule-versioned gross-to-net calculation, Segregation of Duties (SoD) approval, immutable payslip finalization, visual financial analytics, multi-format exports, and runtime English / ગુજરાતી (Gujarati) localization.
+**Offline-first Android Hospital Payroll & HR Platform built with Jetpack Compose, Material 3, Pure Kotlin Domain Engine, and MongoDB Realm**
 
----
+[![Android Min SDK](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://developer.android.com)
+[![Target SDK](https://img.shields.io/badge/Target%20SDK-35-0D5E4F?style=for-the-badge)](https://developer.android.com)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.0.20-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](https://kotlinlang.org)
+[![MongoDB Realm](https://img.shields.io/badge/MongoDB%20Realm-Schema%20v5%20(23%20Collections)-00ED64?style=for-the-badge&logo=mongodb&logoColor=001E2B)](https://www.mongodb.com/docs/realm/sdk/kotlin/)
+[![Version](https://img.shields.io/badge/Release-v2.0.0%20(Build%202)-0A5C4E?style=for-the-badge)](#-download--install-android-apk)
 
-## Download Application (Android APK)
+<br/>
 
-- **Direct APK Download (`v2.0.0`):** [Download The-Pay-Strip-v2.0.0.apk](https://github.com/virajtemp43-boop/Hospital_Payroll/blob/main/application/latest/The-Pay-Strip-v2.0.0.zip) *(available once Release `v2.0.0` is published on GitHub)*
-- **Requirements:** Android `8.0+` (`minSdk = 26`, tested up to Android `15` / `targetSdk = 35`) · APK size `~53.7 MiB` (`versionName = 2.0.0`, `versionCode = 2`)
+### 📦 [⬇️ Download Latest Android App (`The-Pay-Strip-v2.0.0.zip`)](https://github.com/virajtemp43-boop/Hospital_Payroll/raw/main/application/latest/The-Pay-Strip-v2.0.0.zip)
 
-> **How to Install on Android:**
-> 1. Download `The-Pay-Strip-v2.0.0.apk` from the direct link above.
-> 2. Open the downloaded `.apk` file and allow **Install unknown apps** if prompted by Android.
-> 3. Launch **The Pay Strip** and sign in with any demo account below (password: `Pass@1234`).
+*Prebuilt APK archive (`v2.0.0`, `versionCode 2` · `~33.0 MiB` ZIP / `~53.7 MiB` APK) for Android 8.0+ (API 26+)*
 
----
-
-## Table of Contents
-
-1. [Download Application (Android APK)](#download-application-android-apk)
-2. [Architecture & Module Overview](#architecture--module-overview)
-3. [Payroll Lifecycle & Segregation of Duties (SoD)](#payroll-lifecycle--segregation-of-duties-sod)
-4. [Key Capabilities](#key-capabilities)
-5. [Role Matrix & Demo Accounts](#role-matrix--demo-accounts)
-6. [Security & Offline Cryptography](#security--offline-cryptography)
-7. [Database & Schema Migration](#database--schema-migration)
-8. [Tech Stack & Verified Versions](#tech-stack--verified-versions)
-9. [Project Directory Structure](#project-directory-structure)
-10. [Build, Test & Run](#build-test--run)
-11. [Documentation](#documentation)
-12. [Developer Attribution](#developer-attribution)
+</div>
 
 ---
 
-## Architecture & Module Overview
+## 📋 Table of Contents
 
-The codebase is split into two Gradle modules so pure payroll business logic, validation, and policy enforcement run deterministically on the JVM with zero Android framework dependencies.
+- [📦 Download & Install Android APK](#-download--install-android-apk)
+- [📱 Application Screenshots](#-application-screenshots)
+- [✨ Core Capabilities & Smart Payroll Engine](#-core-capabilities--smart-payroll-engine)
+- [🏗️ Architecture & 2-Module Design](#-architecture--2-module-design)
+- [🔄 Streamlined 3-Role Payroll Workflow](#-streamlined-3-role-payroll-workflow)
+- [👥 Demo Accounts & Role Matrix](#-demo-accounts--role-matrix)
+- [🗄️ Offline MongoDB Realm Schema (v5 — 23 Collections)](#-offline-mongodb-realm-schema-v5--23-collections)
+- [🛠️ Tech Stack & Dependencies](#-tech-stack--dependencies)
+- [🧪 Build & Automated Test Verification](#-build--automated-test-verification)
+- [🎓 Developer Attribution](#-developer-attribution)
+
+---
+
+## 📦 Download & Install Android APK
+
+You can install **The Pay Strip** directly on any physical Android device or emulator running **Android 8.0 (Oreo / API 26)** or higher without building from source:
+
+| Artifact | Link | Format | Size |
+| :--- | :--- | :---: | :---: |
+| **Direct Download (Latest)** | **[The-Pay-Strip-v2.0.0.zip](https://github.com/virajtemp43-boop/Hospital_Payroll/raw/main/application/latest/The-Pay-Strip-v2.0.0.zip)** | `.zip` (contains `app-debug.apk`) | `33.0 MiB` compressed (`53.7 MiB` APK) |
+| **Repository Archive** | [`application/latest/The-Pay-Strip-v2.0.0.zip`](application/latest/The-Pay-Strip-v2.0.0.zip) | GitHub Blob | Package ID: `com.hospitalpayroll.paystrip` |
+
+### Quick Device Installation Steps
+1. Download [`The-Pay-Strip-v2.0.0.zip`](https://github.com/virajtemp43-boop/Hospital_Payroll/raw/main/application/latest/The-Pay-Strip-v2.0.0.zip) and extract `app-debug.apk`.
+2. On Android, open `app-debug.apk` and allow **Install unknown apps** if prompted — **or** install via ADB:
+   ```powershell
+   adb install -r app-debug.apk
+   adb shell am start -n "com.hospitalpayroll.paystrip/.MainActivity"
+   ```
+3. On the Sign In screen, use any **1-tap Demo Quick-Fill chip** (`Operator`, `Multi-role`, `Admin`, or `Employee`) to explore every workflow offline.
+
+---
+
+## 📱 Application Screenshots
+
+All screenshots below were captured directly from the live `v2.0.0` Android build running offline with seeded hospital data (`48` staff members, `6` clinical & support departments, and multi-period payroll records):
+
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/login.png" width="220" alt="Sign In & Role Quick-Fill" /><br/>
+      <b>1. Sign In &amp; Demo Chips</b><br/>
+      <sub>3-role switcher + multi-role access (<code>HSP-1001</code>..<code>HSP-1027</code>)</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/operator_home.png" width="220" alt="Operator Payroll Workspace" /><br/>
+      <b>2. Operator Payroll Hub</b><br/>
+      <sub>Live net payable, exceptions, status filters &amp; floating notification banner</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/payroll_inputs.png" width="220" alt="Smart Attendance & Inputs" /><br/>
+      <b>3. Smart Attendance Inputs</b><br/>
+      <sub>1-tap Attendance Calendar Sync, auto unpaid leave &amp; CSV/XLSX import</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/employee_home.png" width="220" alt="Employee My Pay" /><br/>
+      <b>4. Employee "My Pay" Hub</b><br/>
+      <sub>Paid strip summary, attendance totals, barcode ID &amp; quick tools</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/admin_home.png" width="220" alt="Admin Governance Console" /><br/>
+      <b>5. Admin Governance Hub</b><br/>
+      <sub>Full payroll operations + audit, salary rules &amp; role governance</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/dept_salary_setup.png" width="220" alt="Department Salary Setup" /><br/>
+      <b>6. Dept &amp; Category Salary</b><br/>
+      <sub>Department defaults (<code>ADM</code>–<code>SUP</code>) &amp; category pay overrides</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/permission_matrix.png" width="220" alt="Admin-Editable Permission Matrix" /><br/>
+      <b>7. Live Permission Matrix</b><br/>
+      <sub>Admin-editable capabilities enforced across UI &amp; domain checks</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/reports_charts.png" width="220" alt="Payroll Analytics & Charts" /><br/>
+      <b>8. Visual Analytics &amp; Exports</b><br/>
+      <sub>Multi-series curves, Gross vs. Net comparison &amp; CSV/XLSX engine</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## ✨ Core Capabilities & Smart Payroll Engine
+
+### 🧠 Intelligent Attendance & Proration Math
+- **Attendance Calendar Auto-Sync:** Instead of re-typing monthly totals for all 48 staff, **Sync all from attendance calendar** derives payable days, overtime hours, and leave days directly from each employee's logged attendance sheet.
+- **Auto Unpaid Leave Calculation:** As soon as payable days or paid leave change, `Unpaid leave days` calculates automatically against exact month length (`28 / 29 / 30 / 31` days — e.g., `31 - payableDays - paidLeaveDays`), with an explicit manual override checkbox when an HR adjustment is needed.
+- **True Per-Day Prorated Unpaid Leave Deduction:** Unpaid leave deducts the employee's real daily earnings rate:
+  $$\text{Daily Rate} = \frac{\text{Basic} + \text{Fixed Allowances}}{\text{Pay Period Days}}, \quad \text{Leave Deduction} = \text{Daily Rate} \times \text{Unpaid Leave Days}$$
+- **Zero Double-Counting & Zero-Gross Guards:** Statutory PF (`12%` of Basic) and Professional Tax skip cleanly when net/gross pay is zero or prorated below thresholds, and Net Pay is floored safely against negative payouts.
+
+### 🏥 Department & Department × Category Salary Defaults
+- **Structured Pay Defaults:** Admins configure base compensation templates per **Department** (`ADM`, `DOC`, `LAB`, `NUR`, `PHA`, `SUP`) and granular **Department × Employment Category** overrides (such as Full-Time vs. Contract vs. Trainee).
+- **Flexible Staff Overrides:** Adding or editing an employee inherits department/category salary structures automatically while allowing per-employee manual compensation adjustments.
+
+### 🔐 Live Admin-Editable Role Permission Matrix & Payment Locks
+- **3 Clear Roles — Zero Redundant Bureaucracy:** Streamlined into **Employee**, **Operator**, and **Admin** (plus **Multi-Role** support where staff hold both operational and personal employee access).
+- **Admin-Editable Permissions:** Admins toggle live capability permissions across `Employee`, `Operator`, and `Admin` directly from **Users & Multi-Role**, enforced in real time by both the Compose navigation/UI layer and `:domain` security checks. Core `Admin` governance and personal `Employee` view-own-payslip access remain safeguarded.
+- **Full Admin + Operator Execution:** Both **Operator** and authorized **Admin** roles can enter inputs, import CSV/XLSX sheets, calculate runs, **Approve & Lock** payroll periods, and settle batches.
+- **Tamper-Proof `PAID` Immutability:** Marking a payslip or batch as **PAID** transitions it into an immutable state requiring Biometric / PIN verification (`BiometricPrompt` / device credentials), preventing silent post-payout alterations from `PAID` back to `Unpaid`.
+
+### 📊 CSV/XLSX Export, Analytics & Multi-Language UX
+- **Template Export & Safe Import:** Generates ready-to-fill CSV templates and exports formula-injection-safe `.csv` and multi-sheet `.xlsx` workbooks (`Payroll Summary`, `Employee Breakdown`, `Department Totals`, `Statutory Register`).
+- **Floating Feedback Banner & Role-Scoped Notices:** Non-blocking top-floating notification cards (`FloatingFeedbackBanner`) surface alerts immediately without hiding behind scroll views, while internal operational alerts (e.g., blocked employees) stay scoped to Operator/Admin roles rather than leaking to general Employee feeds.
+- **Bilingual UI (English + ગુજરાતી):** Instant in-app language switching backed by parity-verified `values/strings.xml` and `values-gu/strings.xml`.
+- **Digital Hospital ID Card:** Each staff member receives a deterministic Code-128 scannable staff barcode (ZXing), editable profile metadata, and gallery photo customization.
+
+---
+
+## 🏗️ Architecture & 2-Module Design
+
+The codebase cleanly isolates pure deterministic payroll mathematics and domain validation (`:domain`) from Android UI, Realm persistence, Biometrics, and WorkManager (`:app`):
 
 ```mermaid
 flowchart TB
-    subgraph UI["app — Jetpack Compose M3 & Navigation"]
-        Shell["PayStripAppShell (NavHost, Rail/BottomBar, Localization, Notification Banner)"]
-        Screens["25+ Role-Scoped Screens (Employee, Operator, Approver, Admin)"]
-        VM["MainViewModel (StateFlow&lt;PayrollAppSnapshot?&gt;)"]
+    subgraph APP[":app Module (Android / Compose / Realm)"]
+        UI["Jetpack Compose UI (Material 3)<br/>Employee • Operator • Admin • Reports • Account"]
+        VM["AppViewModel / Role-Scoped State<br/>FloatingFeedbackBanner • Navigation • Localization (EN / GU)"]
+        SEC["Android Security & Device Services<br/>BiometricPrompt • Keystore AES • ZXing Barcode • WorkManager"]
+        DB["MongoDB Realm Local Store (pay_strip_mongodb.realm)<br/>Schema v5 • 23 Typed RealmObject Collections"]
+        IO["File Engine<br/>CSV Parser & Template Generator • Multi-sheet XLSX Builder"]
     end
 
-    subgraph DATA["app/data — Offline Persistence, Security & I/O"]
-        Repo["PayrollRepository (Async Init Gate, Reactive Flow Combine)"]
-        Realm["PayStripRealmDb (Schema v2, 21 Collections, AES Encrypted)"]
-        Crypto["KeystoreCryptoHelper & PasswordHasher (PBKDF2)"]
-        Notify["PayStripNotificationHelper & SyncWorker"]
-        IO["DelimitedFileParser, ExportCenterEngine & PayslipPdfGenerator"]
+    subgraph DOMAIN[":domain Module (Pure Kotlin / JVM)"]
+        ENG["Payroll Calculation & Proration Engine<br/>Daily Rate Proration • Overtime • PF / PT / TDS Guards"]
+        WF["4-State Run State Machine<br/>DRAFT → INPUT_VALIDATION → CALCULATED → FINALIZED_LOCKED"]
+        RBAC["Role & Capability Guard<br/>Employee • Operator • Admin • Live Permission Matrix"]
+        VAL["Domain Validators & Department / Category Rules"]
     end
 
-    subgraph DOMAIN["domain — Pure Kotlin JVM Module"]
-        Calc["PayrollCalculationEngine (BigDecimal HALF_UP)"]
-        State["PayrollLifecycleStateMachine (7-State Transitions)"]
-        Valid["InputValidationEngine (Inputs, Imports, Settings, Dynamic Periods)"]
-        Policy["RolePermissionPolicy (24 Permissions + SoD Rules)"]
-        Seed["CityCareSeedData (48 Staff, Oct/Nov/Dec 2026 Ledger)"]
-    end
-
-    Shell --> Screens --> VM --> Repo
-    Repo --> Realm
-    Repo --> Crypto
-    Repo --> Notify
-    Repo --> IO
-    Repo --> DOMAIN
+    UI --> VM
+    VM --> ENG
+    VM --> WF
+    VM --> RBAC
+    VM --> VAL
+    VM --> DB
+    VM --> SEC
+    VM --> IO
 ```
-
-### Offline-First Cold Start Guarantee
-`PayStripApp.onCreate()` instantiates `PayrollRepository` without touching disk or Android Keystore JNI on the main thread. `PayrollRepository.initialize()` opens `pay_strip_mongodb.realm` on `Dispatchers.IO`, pre-computes PBKDF2 seed password hashes outside Realm write locks, runs `PayStripRealmDb.ensureSeeded(...)` (including Phase 2 collection backfills), restores any active session, and only then releases `snapshotFlow` to the UI. This prevents main-thread launch freezes and partial-database UI races on first install.
 
 ---
 
-## Payroll Lifecycle & Segregation of Duties (SoD)
+## 🔄 Streamlined 3-Role Payroll Workflow
+
+Every monthly hospital payroll cycle flows cleanly through four domain-validated run states (`PayrollRunState`):
 
 ```mermaid
-stateDiagram-v2
-    [*] --> DRAFT : Create dynamic period (YearMonth)
-    DRAFT --> CALCULATED : Enter manual/attendance/CSV/XLSX inputs
-    CALCULATED --> REVIEW_REQUIRED : Submit for approval
-    REVIEW_REQUIRED --> RETURNED_FOR_CORRECTION : Approver sends back with reason
-    RETURNED_FOR_CORRECTION --> CALCULATED : Operator updates inputs
-    REVIEW_REQUIRED --> APPROVED : Independent Approver approves (SoD check)
-    APPROVED --> FINALIZED_LOCKED : Biometric/PIN confirmed lock + release payslips
+flowchart LR
+    A["1. Employee & Dept Setup<br/>Admin / Operator<br/>Dept & Category Salary Rules"] --> B["2. DRAFT Run Opened<br/>Operator / Admin<br/>28 / 29 / 30 / 31-Day Period"]
+    B --> C["3. INPUT_VALIDATION<br/>Calendar Auto-Sync or CSV/XLSX<br/>Auto Unpaid Leave & Exceptions"]
+    C --> D["4. CALCULATED Preview<br/>Prorated Daily Deductions<br/>Gross, PF, PT & Net Payable"]
+    D --> E["5. FINALIZED_LOCKED<br/>Approve & Lock Period<br/>Payslips Issued to Employees"]
+    E --> F["6. Biometric / PIN Payment<br/>Record Batch PAID (Immutable)<br/>Export CSV / XLSX Registers"]
 ```
 
-- **Segregation of Duties (`RolePermissionPolicy`):** By default (`preparerMayApprove = false`), an Operator who created or contributed to a run cannot approve that same run—even when assigned both `OPERATOR` and `APPROVER` roles (`Dev Trivedi`, `HSP-1027`).
-- **Immutable Finalized Runs:** Once a run enters `FINALIZED_LOCKED`, edits and unlocks are rejected by `PayrollLifecycleStateMachine`, payslips are persisted with policy/audit snapshots (`PayslipRecord`), and subsequent changes to `PayrollSettingsScreen` create a new rule version (`RULE-2027-01`, `RULE-2027-02`, …) that affects only draft and future runs.
-- **Retention-Protected Employee Lifecycle:** Staff with historical payslips, salary revisions, payroll inputs, attendance records, or audit events cannot be permanently deleted (`PayrollRepository.attemptDeleteEmployee`); administrators archive them instead while preserving full statutory traceability.
-
 ---
 
-## Key Capabilities
+## 👥 Demo Accounts & Role Matrix
 
-### 1. Financial Precision & Rule Versioning
-- Uses `BigDecimal` arithmetic (`RoundingMode.HALF_UP`) via `MoneyFormatter` (`Nearest ₹1` or `Exact paise`) with Indian rupee formatting (`₹13,23,000` Dec 2026 draft total, `₹15,58,350` Nov 2026 finalized payout).
-- Zero-gross statutory guard skips PF/PT deductions when gross earnings equal `₹0`.
-- **Editable Future Payroll Settings (`PayrollSettingsScreen`):** Authorized Admins can configure and validate `cutoffDay` (`1..28`), `pfFlatAmount`, `ptFlatAmount`, `overtimeHourlyRate`, `unpaidLeaveDailyRate`, `roundingMode`, and `preparerMayApprove`, persisted with incremented version IDs and `AuditEvent` trails.
+All demo accounts authenticate offline on first launch (`Pass@1234` for quick manual entry, or tap a quick-fill chip on Sign In):
 
-### 2. Dynamic Month & Year Pay Period Engine
-- `NewPayrollRunScreen` auto-suggests `latest existing YearMonth + 1` via `InputValidationEngine.suggestNextPeriodYearMonth(...)`.
-- Supports any valid `YearMonth` (`2024..2040`), accurately computing 28-, 29- (leap year), 30-, and 31-day bounds, clamping cut-off days, preventing duplicate period runs, and optionally pre-filling baseline attendance for active non-archived staff.
-
-### 3. Role-Scoped Workflows
-- **Employee (`My Pay` · `Calendar` · `Payslips` · `Account`):**
-  - Period switcher across active drafts and finalized payslips, gross/deduction breakdown, YTD earnings archive, biometric/PIN-gated printable PDF payslips, and private pay queries.
-  - Daily attendance calendar (`✓`, `✕`, `½`, `PL`, `UL`, `WO`, `PH`, `?`) with missing-entry protection (`?` is never auto-marked Absent) and attendance correction requests.
-  - **Appreciation & Recognition** wall (strictly non-monetary and non-ranking) displaying staff photos and avatars.
-  - Self-service profile & photo editing (`PickVisualMedia` + `GetContent` fallback), personal Code-128 barcode & QR pass, and registered device management.
-- **Operator (`Payroll` · `Employees` · `Reports` · `Account`):**
-  - 4-step **CSV / XLSX File Import** wizard with dynamic column mapping, SHA-256 duplicate batch blocking, warning/error reports, and batch history.
-  - Manual and built-in attendance entry synced to calendar records, exception & staff attendance correction resolution, arrears submission, payment batch recording, and pay query replies.
-  - Employee file inspection and profile edits with mandatory change-reason logging and 30-second biometric-gated Bank/PAN unmasking.
-- **Approver (`Review` · `Exports` · `Reports` · `Account`):**
-  - Full run roster inspection with status/department/sort filters, month-over-month November variance comparisons, per-employee flagging (`ApproverEmployeeDetailScreen`), review tracking (`reviewedEmployeeIds`), arrears approvals, send-back workflow, and final biometric/PIN lock.
-- **Admin (`Home` · `Staff` · `Setup` · `Exports`):**
-  - Organization KPI dashboard (`AdminHomeScreen`), code-protected Departments / Designations / Employment Categories (`DepartmentsScreen`), multi-role assignment with live 24-permission matrix (`UsersAndRolesScreen`), device session revocation, targeted priority notices with optional acknowledgment (`NoticeComposerScreen`), calculation audit summary (`CalculationAuditScreen`), and full audit log.
-
-### 4. Visual Analytics & Export Center
-- **Reports (`ReportsScreen`):** Interactive Compose `Canvas` charts across 4 tabs:
-  - *Trend:* Multi-series Gross / Net / Deductions area spline + grouped Gross vs. Net comparison bars.
-  - *Department:* Department share donut ring + ranked horizontal gradient payout bars.
-  - *Gross → Net:* Bridge-connected Waterfall chart + Take-Home Payout Efficiency gauge.
-  - *Attendance:* Daily status distribution ring + capsule breakdown bar.
-- **Export Center (`ExportCenterScreen`):** Exports 11 datasets with department/status/column presets to **formula-injection-sanitized CSV**, **multi-sheet OpenXML `.xlsx`**, **multi-page PDF**, and **Android System Print**.
-
-### 5. Complete Runtime Gujarati (`ગુજરાતી`) Localization & Targeted Notifications
-- **In-Place Language Switching:** Switching between **English** and **ગુજરાતી (Gujarati)** in Account or Settings updates `LocalAppResources` / `appStr(...)` live across navigation bars, top bars, role/status badges, forms, reports, and dialogs—while preserving the host `FragmentActivity` `LocalContext` for `BiometricPrompt`, gallery pickers, and printing.
-- **Cross-Role Notification Routing:** Role- and user-targeted notices (`"All employees"`, `"Operators"`, `"Approvers"`, `"Admins"`, `"STAFF:<id>"`), persistent read/dismiss state in Realm & `SharedPreferences`, in-app banner popups, and Android `POST_NOTIFICATIONS` system notifications using monochrome vector `ic_stat_paystrip`.
-
----
-
-## Role Matrix & Demo Accounts
-
-Default password for all seeded accounts: **`Pass@1234`** (first-time staff activation is also available for `HSP-1001`..`HSP-1048` on the **Activate Staff ID** tab).
-
-| Workspace Role | Staff ID | Name | Barcode Code | Primary Permissions |
+| Staff Code | Name | Role(s) | Password | Key Capabilities |
 | :--- | :--- | :--- | :--- | :--- |
-| **Operator** | `HSP-1001` | Asha Desai | `CC-HSP-1001` | Edit staff files, import/enter inputs, resolve exceptions, calculate drafts, reply to queries |
-| **Approver** | `HSP-1004` | Kiran Mehta | `CC-HSP-1004` | Review run employees (read-only), flag variances, approve arrears/runs, lock finalized runs |
-| **Multi-Role (`Operator + Approver`)** | `HSP-1027` | Dev Trivedi | `CC-HSP-1027` | Switch workspaces in Account; SoD blocks approving runs he prepared or edited |
-| **Admin** | `HSP-1016` | Priya Nair | `CC-HSP-1016` | Manage departments/users/roles, revoke devices, configure future payroll rules, publish notices |
-| **Employee** | `HSP-1014` | Meera Shah | `CC-HSP-1014` | View own payslips & YTD archive, attendance calendar & corrections, pay queries, profile & ID pass |
+| `HSP-1001` | **Asha Desai** | **Operator** | `Pass@1234` | New runs, Attendance Auto-Sync, CSV/XLSX import, Calculation preview, Approve & Lock, Payments, Pay queries |
+| `HSP-1004` | **Kiran Mehta** | **Operator** | `Pass@1234` | Full payroll operations, exception resolution, payslip issuance & disbursement tracking |
+| `HSP-1016` | **Priya Nair** | **Admin** | `Pass@1234` | Everything Operator can execute (configurable) + Department & Category salaries, Role Permission Matrix, Notices, Archive & Audit |
+| `HSP-1014` | **Meera Shah** | **Employee** | `Pass@1234` | Personal **My Pay** slips, attendance calendar marking, leave & correction requests, pay questions, staff barcode ID |
+| `HSP-1027` | **Dev Trivedi** | **Multi-role** (`Operator` + `Employee`) | `Pass@1234` | Instant header workspace toggle between Operator Payroll Hub and personal Employee **My Pay** |
 
 ---
 
-## Security & Offline Cryptography
+## 🗄️ Offline MongoDB Realm Schema (v5 — 23 Collections)
 
-| Control | Implementation | Location |
-| :--- | :--- | :--- |
-| **Database Encryption** | 64-byte random Realm key sealed with **Android Keystore AES-256-GCM** | `KeystoreCryptoHelper.kt`, `PayStripRealmDb.kt` |
-| **Password Hashing** | **PBKDF2-HMAC-SHA256** (`10,000` iterations, 16-byte salt, constant-time verify) + 5-attempt lockout | `KeystoreCryptoHelper.kt` (`PasswordHasher`), `PayrollRepository.kt` |
-| **Session Persistence** | Keystore AES-256-GCM encrypted user/role blob with synchronous commit & remote revocation check | `KeystoreCryptoHelper.kt`, `PayrollRepository.kt` |
-| **App Lock & Unmasking** | Android `BiometricPrompt` / device PIN before approvals, locks, PDF downloads, & 30s Bank/PAN reveal | `BiometricHelper.kt`, `PayStripComponents.kt` (`AppLockConfirmSheet`) |
-| **Spreadsheet & Backup Hardening** | Formula-prefix escaping (`'`, `=`, `+`, `-`, `@`), `android:allowBackup="false"`, scoped `FileProvider` | `ExportCenterEngine.kt`, `AndroidManifest.xml`, `file_paths.xml` |
+All application state persists locally inside `pay_strip_mongodb.realm` (`PayStripRealmDb.kt`, Schema **`v5`**) across **23 strongly typed `RealmObject` collections**:
 
----
-
-## Database & Schema Migration
-
-- **Engine:** MongoDB Realm Kotlin `3.0.0` (`pay_strip_mongodb.realm`, Schema Version `2`).
-- **21 Realm Object Collections:**
-  `EmployeeRealm`, `DepartmentRealm`, `DesignationRealm`, `EmploymentCategoryRealm`, `SalaryRevisionRealm`, `PayPeriodRealm`, `PayrollRunRealm`, `PayrollInputRealm`, `AttendanceDayRealm`, `AttendanceCorrectionRealm`, `RecognitionRealm`, `ExportJobRealm`, `ImportBatchRealm`, `PayslipRealm`, `ArrearsRealm`, `PayQuestionRealm`, `UserAccountRealm`, `AuditEventRealm`, `NoticeRealm`, `ComplianceRuleRealm`, `AppPreferencesRealm`.
-- **Non-Destructive Migration (`v1 -> v2`):** Preserves existing user accounts (`rolesCsv`, `activeRoleName`) and compliance rules (`recognitionEnabled`, `recognitionRankingsEnabled`) via `AutomaticSchemaMigration`, and runs idempotent Phase 2 collection backfills.
-
----
-
-## Tech Stack & Verified Versions
-
-From [gradle/libs.versions.toml](gradle/libs.versions.toml) and [app/build.gradle.kts](app/build.gradle.kts):
-
-| Component | Version / Configuration |
+| Category | Collections |
 | :--- | :--- |
-| **Language & JVM** | Kotlin `2.0.20` · Java `17` |
-| **Android SDK** | `compileSdk = 35` · `targetSdk = 35` · `minSdk = 26` · AGP `8.8.0` |
-| **App Version** | `2.0.0` (`versionCode = 2`) |
-| **UI & Navigation** | Compose UI `1.7.8` · Material 3 `1.3.1` · Navigation Compose `2.8.7` · Custom `AnekLatin`, `AnekGujarati`, `JetBrainsMono` |
-| **Database & Async** | MongoDB Realm Kotlin `3.0.0` · Coroutines `1.9.0` · WorkManager `2.10.0` |
-| **Security & Pickers** | `androidx.biometric:1.1.0` · `androidx.fragment:fragment-ktx:1.8.5` · Android Keystore AES-256-GCM |
-| **Barcodes & Testing** | ZXing Core `3.5.4` (Code-128 & QR) · JUnit `4.13.2` |
+| **Organization & Rules** | `DepartmentRealm`, `DesignationRealm`, `EmploymentCategoryRealm`, `DepartmentCategorySalaryRealm`, `SalaryRevisionRealm`, `ComplianceRuleRealm` |
+| **Staff & Security** | `EmployeeRealm`, `UserAccountRealm`, `RolePermissionRealm`, `AppPreferencesRealm`, `AuditEventRealm` |
+| **Attendance & Recognition** | `AttendanceDayRealm`, `AttendanceCorrectionRealm`, `RecognitionRealm` |
+| **Payroll Engine & Ledgers** | `PayPeriodRealm`, `PayrollRunRealm`, `PayrollInputRealm`, `PayslipRealm`, `ArrearsRealm` |
+| **Operations, IO & Notices** | `PayQuestionRealm`, `NoticeRealm`, `ExportJobRealm`, `ImportBatchRealm` |
 
 ---
 
-## Project Directory Structure
+## 🛠️ Tech Stack & Dependencies
 
-```text
-Hospital_Payroll/
-├── domain/                                  # Pure Kotlin JVM module (no Android deps)
-│   └── src/
-│       ├── main/kotlin/.../domain/
-│       │   ├── engine/                      # InputValidationEngine, PayrollCalculationEngine, PayrollLifecycleStateMachine
-│       │   ├── model/                       # PayrollModels (24 permissions, domain entities & enums)
-│       │   ├── money/                       # MoneyFormatter (BigDecimal HALF_UP & INR grouping)
-│       │   ├── policy/                      # RolePermissionPolicy & SoD checks
-│       │   └── seed/                        # CityCareSeedData (48 staff & sample ledger)
-│       └── test/kotlin/.../domain/          # DomainTests, PayrollCalculationAuditTest
-├── app/                                     # Android Compose application module
-│   └── src/
-│       ├── main/
-│       │   ├── AndroidManifest.xml
-│       │   ├── kotlin/com/hospitalpayroll/paystrip/
-│       │   │   ├── data/
-│       │   │   │   ├── db/                  # PayStripRealmDb, RealmModels (21 RealmObjects)
-│       │   │   │   ├── importexport/        # DelimitedFileParser, ExportCenterEngine, PayslipPdfGenerator
-│       │   │   │   ├── notify/              # PayStripNotificationHelper
-│       │   │   │   ├── repository/          # PayrollRepository
-│       │   │   │   ├── security/            # KeystoreCryptoHelper, PasswordHasher, BiometricHelper
-│       │   │   │   └── sync/                # SyncWorker
-│       │   │   ├── ui/
-│       │   │   │   ├── components/          # PayStripComponents (tactile UI, charts, barcode/QR, biometric sheet)
-│       │   │   │   ├── navigation/          # PayStripAppShell, Routes
-│       │   │   │   ├── screens/             # LoginAndAccount, EmployeeAndRecords, EmployeePhase2,
-│       │   │   │   │                        # OperatorPayroll, ApproverAndFinalization, AdminAndReports, Phase2AdminAndExport
-│       │   │   │   ├── theme/               # Theme, PayStripTypography, LocalAppResources, appStr
-│       │   │   │   └── MainViewModel.kt
-│       │   │   ├── MainActivity.kt
-│       │   │   └── PayStripApp.kt
-│       │   └── res/
-│       │       ├── drawable/                # atmiya_university_logo, ic_stat_paystrip, launcher drawables
-│       │       ├── font/                    # anek_latin.ttf, anek_gujarati.ttf, jetbrains_mono.ttf
-│       │       ├── values/strings.xml       # Complete English UI resource strings
-│       │       └── values-gu/strings.xml    # Complete Gujarati UI translations
-│       └── test/kotlin/.../                 # CsvAndSeedTest, Phase2ExportAndDeviceTest, SecurityAndBarcodeTest
-├── gradle/libs.versions.toml
-├── README.md
-└── APP_WORKFLOW_GUIDE.md
-```
+| Layer | Technology / Library | Version |
+| :--- | :--- | :--- |
+| **Language & JVM** | Kotlin / Java Toolchain | `2.0.20` / Java `17` |
+| **Android Build** | Android Gradle Plugin (`compileSdk 35`, `targetSdk 35`, `minSdk 26`) | `8.8.0` |
+| **UI Toolkit** | Jetpack Compose + Material 3 + Navigation Compose | `1.7.8` / `1.3.1` / `2.8.7` |
+| **Offline Database** | MongoDB Realm Kotlin SDK | `3.0.0` |
+| **Concurrency & Background** | Kotlinx Coroutines + AndroidX WorkManager | `1.9.0` / `2.10.0` |
+| **Security & Biometrics** | AndroidX Biometric + Fragment-KTX | `1.1.0` / `1.8.5` |
+| **Barcodes & Testing** | ZXing Core + JUnit | `3.5.4` / `4.13.2` |
 
 ---
 
-## Build, Test & Run
+## 🧪 Build & Automated Test Verification
 
-### Prerequisites
-- **Android Studio** with bundled **JDK 17**
-- Android SDK Platform 35 & Build Tools (`minSdk = 26`, Android 8.0+)
+Run the full pure-Kotlin domain suite, Android unit tests, Debug APK assembly, and Android Lint locally:
 
-### 1. Run Full Verification Suite (Windows PowerShell)
 ```powershell
-$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
-
-# Run domain tests, Android unit tests, Debug APK build, and Lint
+# Run Domain + App unit tests, build Debug APK, and run Lint
 .\gradlew.bat :domain:test :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --console=plain
 ```
 
-### 2. Install & Launch on Connected Device / Emulator
-```powershell
-$adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
-& $adb install -r app\build\outputs\apk\debug\app-debug.apk
-& $adb shell am start -n "com.hospitalpayroll.paystrip/.MainActivity"
-```
-
-### Verified Automated Test Coverage (All 28 Tests Passing)
-| Test Suite | Tests | Scope |
-| :--- | :---: | :--- |
-| `DomainTests` | 9 | Lifecycle transitions, SoD, input/import validation, RBAC, rounding, editable settings validation, dynamic 28/29/30/31-day periods |
-| `PayrollCalculationAuditTest` | 8 | Zero-gross statutory guards, proration non-double-counting, OT arithmetic, negative-net floor, archived/future-joiner blocks |
-| `CsvAndSeedTest` | 1 | CSV parser & seeded dataset integrity (`₹13,23,000` Dec / `₹15,58,350` Nov) |
-| `Phase2ExportAndDeviceTest` | 7 | CSV formula-injection escaping, multi-sheet `.xlsx` generation, cross-role notice routing, rule revision ordering, **English ↔ Gujarati XML key & placeholder parity** |
-| `SecurityAndBarcodeTest` | 3 | PBKDF2 hashing & salt uniqueness, deterministic staff barcodes, `DepartmentMaster` code validation |
+### Automated Test Suites (`28` Total Tests)
+| Module | Test Suite | Tests | Verified Scope |
+| :--- | :--- | :---: | :--- |
+| `:domain` | `DomainTests` | `9` | 4-state run lifecycle (`DRAFT` → `FINALIZED_LOCKED`), input/import validation, RBAC permission checks, rounding, editable settings validation, dynamic 28/29/30/31-day periods |
+| `:domain` | `PayrollCalculationAuditTest` | `8` | True daily-rate leave proration, zero-gross statutory guards, overtime math, negative-net floor, archived/future-joiner blocks |
+| `:app` | `CsvAndSeedTest` | `1` | CSV parser & seeded dataset integrity |
+| `:app` | `Phase2ExportAndDeviceTest` | `7` | CSV formula-injection escaping, multi-sheet `.xlsx` generation, role-scoped notices, rule revision ordering, English ↔ Gujarati string parity |
+| `:app` | `SecurityAndBarcodeTest` | `3` | Salted password hashing uniqueness, deterministic Code-128 staff barcodes, department code validation |
 
 ---
 
-## Documentation
-
-- [APP_WORKFLOW_GUIDE.md](APP_WORKFLOW_GUIDE.md) — Step-by-step operational guides per role, workflows, and credentials
-
----
-
-## Developer Attribution
+## 🎓 Developer Attribution
 
 - **Developer:** Viraj Garach
 - **Institution:** Atmiya University
 - **Programme:** B. Tech IT
 - **Enrollment No.:** `240004022`
 
-> Academic & educational project attribution only; this application is not an official institutional system of Atmiya University or an active clinical hospital system.
+> *Academic & educational project attribution only; this application is not an official institutional system of Atmiya University or an active clinical hospital payroll deployment.*

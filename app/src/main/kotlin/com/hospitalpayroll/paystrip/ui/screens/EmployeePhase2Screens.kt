@@ -57,7 +57,13 @@ fun MyPayHomeScreen(
     onOpenCalendar: () -> Unit,
     onOpenPayslipArchive: () -> Unit,
     onOpenRecognition: () -> Unit,
-    onOpenAccount: () -> Unit
+    onOpenAccount: () -> Unit,
+    onOpenPayrollInputs: () -> Unit = {},
+    onOpenFinalizeLock: () -> Unit = {},
+    onOpenPayments: () -> Unit = {},
+    onOpenReports: () -> Unit = {},
+    onOpenExportCenter: () -> Unit = {},
+    onOpenAuditLog: () -> Unit = {}
 ) {
     val colors = LocalPayStripColors.current
     val user = snapshot.currentUser ?: return
@@ -263,6 +269,49 @@ fun MyPayHomeScreen(
                             text = "${appStr(R.string.notices)}: ${topNotice.title} — ${topNotice.subtitle}",
                             tone = if (topNotice.priority == NoticePriority.URGENT) TagTone.BLOCKED else TagTone.PENDING
                         )
+                    }
+
+                    val activePerms = snapshot.rolePermissions[snapshot.currentUser?.activeRole ?: UserRole.EMPLOYEE].orEmpty()
+                    val hasGrantedExtraTools = Permission.ENTER_MANUAL_INPUTS in activePerms ||
+                        Permission.IMPORT_FILES in activePerms ||
+                        Permission.FINALIZE_LOCK_PAYROLL in activePerms ||
+                        Permission.RECORD_PAYMENTS in activePerms ||
+                        Permission.VIEW_REPORTS in activePerms ||
+                        Permission.EXPORT_RECORDS in activePerms ||
+                        Permission.VIEW_AUDIT_LOG in activePerms
+                    if (hasGrantedExtraTools) {
+                        CrossSectionHeader(localizedText("Granted role access", "આપેલ વધારાની પરવાનગીઓ"))
+                        SectionBox {
+                            var extraFirst = true
+                            if (Permission.ENTER_MANUAL_INPUTS in activePerms || Permission.IMPORT_FILES in activePerms) {
+                                QuickActionNavRow(Icons.Rounded.EditNote, appStr(R.string.payroll_inputs), localizedText("Edit days & CSV import", "દિવસો અને CSV આયાત"), onClick = onOpenPayrollInputs)
+                                extraFirst = false
+                            }
+                            if (Permission.FINALIZE_LOCK_PAYROLL in activePerms) {
+                                if (!extraFirst) HorizontalDivider(color = colors.line)
+                                QuickActionNavRow(Icons.Rounded.Lock, localizedText("Approve & lock payroll", "પેરોલ મંજૂર અને લોક કરો"), snapshot.activePeriod.label, onClick = onOpenFinalizeLock)
+                                extraFirst = false
+                            }
+                            if (Permission.RECORD_PAYMENTS in activePerms) {
+                                if (!extraFirst) HorizontalDivider(color = colors.line)
+                                QuickActionNavRow(Icons.Rounded.Payments, appStr(R.string.payments), localizedText("Record & lock PAID batches", "ચુકવણી બેચ નોંધો"), onClick = onOpenPayments)
+                                extraFirst = false
+                            }
+                            if (Permission.VIEW_REPORTS in activePerms) {
+                                if (!extraFirst) HorizontalDivider(color = colors.line)
+                                QuickActionNavRow(Icons.Rounded.BarChart, appStr(R.string.nav_reports), localizedText("View payroll charts", "પેરોલ ચાર્ટ જુઓ"), onClick = onOpenReports)
+                                extraFirst = false
+                            }
+                            if (Permission.EXPORT_RECORDS in activePerms) {
+                                if (!extraFirst) HorizontalDivider(color = colors.line)
+                                QuickActionNavRow(Icons.Rounded.TableView, appStr(R.string.export_center), localizedText("CSV, XLSX & PDF exports", "CSV, XLSX અને PDF નિકાસ"), onClick = onOpenExportCenter)
+                                extraFirst = false
+                            }
+                            if (Permission.VIEW_AUDIT_LOG in activePerms) {
+                                if (!extraFirst) HorizontalDivider(color = colors.line)
+                                QuickActionNavRow(Icons.Rounded.History, appStr(R.string.audit_log), localizedText("View audit trail", "ઓડિટ લોગ જુઓ"), onClick = onOpenAuditLog)
+                            }
+                        }
                     }
                 }
 

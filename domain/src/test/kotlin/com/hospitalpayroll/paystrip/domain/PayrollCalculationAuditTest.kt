@@ -135,10 +135,11 @@ class PayrollCalculationAuditTest {
         )
         val res = PayrollCalculationEngine.calculateEmployee(CityCareSeedData.decemberPeriod, emp, inp, arr, baseRules)
         // Manual reference: 32000 + 9500 + (8*300=2400) + (1200+300=1500) = 45400 gross
-        // Ded: 1800 PF + 200 PT + 1450 UL + 500 extra = 3950 -> Net = 41450
+        // Unpaid leave per day = 41500 / 31 = 1338.7097 -> 1339 (HALF_UP)
+        // Ded: 1800 PF + 200 PT + 1339 UL + 500 extra = 3839 -> Net = 41561
         assertEquals(MoneyFormatter.ofRupees(45400), res.grossEarnings)
-        assertEquals(MoneyFormatter.ofRupees(3950), res.totalDeductions)
-        assertEquals(MoneyFormatter.ofRupees(41450), res.netPayable)
+        assertEquals(MoneyFormatter.ofRupees(3839), res.totalDeductions)
+        assertEquals(MoneyFormatter.ofRupees(41561), res.netPayable)
     }
 
     @Test
@@ -159,13 +160,13 @@ class PayrollCalculationAuditTest {
     @Test
     fun `scenario 06 deductions larger than gross clamp net pay to zero never negative`() {
         val emp = testEmp(basic = "3000", allowances = "0")
-        val inp = testInput(unpaidLeave = 5, extraDed = "2000") // ded = 2000 + 7250 + 2000 = 11250 > 3000
+        val inp = testInput(unpaidLeave = 5, extraDed = "2000") // ded = 2000 + 484 + 2000 = 4484 > 3000
         val res = PayrollCalculationEngine.calculateEmployee(CityCareSeedData.decemberPeriod, emp, inp, emptyList(), baseRules)
         assertEquals(MoneyFormatter.ZERO, res.netPayable)
     }
 
     @Test
-    fun `scenario 07 multi role operator plus approver still blocks self approval and self role edit`() {
+    fun `scenario 07 3-role rbac permissions and operator direct finalization guards`() {
         val avatar = CityCareSeedData.employees.first().avatar
         val dualRoleActor = UserAccount(
             userId = "USR-DUAL",
@@ -174,8 +175,8 @@ class PayrollCalculationAuditTest {
             role = UserRole.OPERATOR,
             deviceLabel = "Pixel 7",
             avatar = avatar,
-            roles = setOf(UserRole.OPERATOR, UserRole.APPROVER),
-            activeRole = UserRole.APPROVER
+            roles = setOf(UserRole.OPERATOR, UserRole.EMPLOYEE),
+            activeRole = UserRole.OPERATOR
         )
         val otherAdmin = UserAccount(
             userId = "USR-AD-01",
@@ -188,13 +189,15 @@ class PayrollCalculationAuditTest {
             activeRole = UserRole.ADMIN
         )
 
-        assertTrue(RolePermissionPolicy.hasOperatorApproverConflict(dualRoleActor.effectiveRoles))
-        assertTrue(RolePermissionPolicy.hasPermission(dualRoleActor, Permission.APPROVE_PAYROLL))
+        assertTrue(RolePermissionPolicy.hasPermission(dualRoleActor, Permission.FINALIZE_LOCK_PAYROLL))
         assertTrue(RolePermissionPolicy.hasPermission(dualRoleActor, Permission.ENTER_MANUAL_INPUTS))
+        assertTrue(RolePermissionPolicy.hasPermission(dualRoleActor, Permission.RECORD_PAYMENTS))
+        assertTrue(RolePermissionPolicy.hasPermission(otherAdmin, Permission.RECORD_PAYMENTS))
+        assertFalse(RolePermissionPolicy.hasPermission(UserRole.EMPLOYEE, Permission.RECORD_PAYMENTS))
 
         // Admin cannot edit own roles
-        assertNotNull(RolePermissionPolicy.validateRoleAssignment(otherAdmin, otherAdmin, setOf(UserRole.ADMIN, UserRole.APPROVER)))
-        assertNull(RolePermissionPolicy.validateRoleAssignment(otherAdmin, dualRoleActor, setOf(UserRole.OPERATOR, UserRole.APPROVER)))
+        assertNotNull(RolePermissionPolicy.validateRoleAssignment(otherAdmin, otherAdmin, setOf(UserRole.ADMIN, UserRole.OPERATOR)))
+        assertNull(RolePermissionPolicy.validateRoleAssignment(otherAdmin, dualRoleActor, setOf(UserRole.OPERATOR, UserRole.EMPLOYEE)))
 
         val summary = PayrollCalculationEngine.calculateRun(
             period = CityCareSeedData.decemberPeriod,
@@ -204,14 +207,23 @@ class PayrollCalculationAuditTest {
             approvedArrearsByEmployeeId = emptyMap(),
             rules = baseRules
         )
-        val preparedRun = CityCareSeedData.decemberRun.copy(
-            state = PayrollRunState.REVIEW_REQUIRED,
-            preparedById = dualRoleActor.userId,
-            preparedByName = dualRoleActor.fullName,
-            contributorIds = setOf(dualRoleActor.userId)
+        val unconfirmedOutcome = PayrollLifecycleStateMachine.finalizeAndLock(
+            run = CityCareSeedData.decemberRun,
+            summary = summary,
+            actor = dualRoleActor,
+            confirmedTotals = false,
+            isOnline = true
         )
-        val outcome = PayrollLifecycleStateMachine.approveRun(preparedRun, summary, dualRoleActor, baseRules, isOnline = true)
-        assertTrue(outcome is TransitionOutcome.Rejected)
+        assertTrue(unconfirmedOutcome is TransitionOutcome.Rejected)
+
+        val validOutcome = PayrollLifecycleStateMachine.finalizeAndLock(
+            run = CityCareSeedData.decemberRun,
+            summary = summary,
+            actor = dualRoleActor,
+            confirmedTotals = true,
+            isOnline = true
+        )
+        assertTrue(validOutcome is TransitionOutcome.Success)
     }
 
     @Test

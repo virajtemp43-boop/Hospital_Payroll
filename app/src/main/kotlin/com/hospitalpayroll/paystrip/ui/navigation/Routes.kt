@@ -5,8 +5,7 @@ import com.hospitalpayroll.paystrip.domain.model.UserRole
 object Routes {
     const val LOGIN = "login"
     const val PAYROLL_RUN = "payroll_run"       // 1. Operator home
-    const val ADD_INPUTS = "add_inputs"         // 2. Manual / Import / Attendance
-    const val APPROVE = "approve"               // 3. Approver home
+    const val ADD_INPUTS = "add_inputs?empId={empId}" // 2. Manual / Import
     const val PAYSLIP_DETAIL = "payslip/{id}"   // 4. Employee payslip
     const val PROFILE = "profile"               // 6. Account / Badge
     const val OFFLINE_ERRORS = "states"         // 7. Offline and errors
@@ -34,7 +33,7 @@ object Routes {
     const val ATTENDANCE_CALENDAR = "attendance_calendar"
     const val PAYSLIP_ARCHIVE = "payslip_archive"
     const val RECOGNITION = "recognition"
-    const val APPROVER_EMPLOYEE_DETAIL = "review_detail/{id}"
+    const val OPERATOR_PAYROLL_DETAIL = "payroll_detail/{id}"
     const val DEPARTMENTS = "departments"
     const val NOTICE_COMPOSER = "notice_composer"
     const val EXPORT_CENTER = "export_center"
@@ -46,12 +45,13 @@ object Routes {
     fun payslip(id: String) = "payslip/$id"
     fun employeeRecord(id: String) = "employee/$id"
     fun salaryStructure(id: String) = "salary/$id"
-    fun approverEmployeeDetail(id: String) = "review_detail/$id"
+    fun operatorPayrollDetail(id: String) = "payroll_detail/$id"
+    fun addInputs(empId: String? = null) =
+        if (empId.isNullOrBlank()) "add_inputs" else "add_inputs?empId=$empId"
 
     fun homeForRole(role: UserRole): String = when (role) {
         UserRole.EMPLOYEE -> MY_PAYSLIPS
         UserRole.OPERATOR -> PAYROLL_RUN
-        UserRole.APPROVER -> APPROVE
         UserRole.ADMIN -> ADMIN_HOME
     }
 }

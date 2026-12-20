@@ -1,8 +1,13 @@
 package com.hospitalpayroll.paystrip.ui.components
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -68,9 +73,6 @@ fun PayrollRunState.localizedLabel(): String = when (this) {
     PayrollRunState.DRAFT -> appStr(R.string.run_draft)
     PayrollRunState.INPUT_VALIDATION -> appStr(R.string.run_validating)
     PayrollRunState.CALCULATED -> appStr(R.string.run_calculated)
-    PayrollRunState.REVIEW_REQUIRED -> appStr(R.string.run_review_required)
-    PayrollRunState.RETURNED_FOR_CORRECTION -> appStr(R.string.run_returned)
-    PayrollRunState.APPROVED -> appStr(R.string.run_approved)
     PayrollRunState.FINALIZED_LOCKED -> appStr(R.string.run_locked)
 }
 
@@ -85,7 +87,6 @@ fun EmployeeReadiness.localizedLabel(): String = when (this) {
 fun UserRole.localizedLabel(): String = when (this) {
     UserRole.EMPLOYEE -> appStr(R.string.role_employee)
     UserRole.OPERATOR -> appStr(R.string.role_operator)
-    UserRole.APPROVER -> appStr(R.string.role_approver)
     UserRole.ADMIN -> appStr(R.string.role_admin)
 }
 
@@ -1321,6 +1322,72 @@ fun AppLockConfirmSheet(
                 onClick = onDismiss
             )
             Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+/**
+ * Floating always-visible feedback banner pinned at top of a screen container so save,
+ * validation, or sync results never hide below the scroll fold.
+ */
+@Composable
+fun FloatingFeedbackBanner(
+    banner: Pair<String, TagTone>?,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalPayStripColors.current
+    LaunchedEffect(banner) {
+        if (banner != null) {
+            kotlinx.coroutines.delay(4500L)
+            onDismiss()
+        }
+    }
+    AnimatedVisibility(
+        visible = banner != null,
+        enter = slideInVertically { -it } + fadeIn(),
+        exit = slideOutVertically { -it } + fadeOut(),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
+        if (banner != null) {
+            val (msg, tone) = banner
+            val accent = when (tone) {
+                TagTone.READY -> colors.green
+                TagTone.PENDING -> colors.amber
+                TagTone.BLOCKED -> colors.red
+            }
+            val icon = when (tone) {
+                TagTone.READY -> Icons.Rounded.CheckCircle
+                TagTone.PENDING -> Icons.Rounded.Info
+                TagTone.BLOCKED -> Icons.Rounded.Error
+            }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = colors.card,
+                shadowElevation = 10.dp,
+                border = BorderStroke(1.5.dp, accent)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+                    Text(
+                        text = msg,
+                        style = PayStripTypography.BodyBold,
+                        color = colors.ink,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Dismiss", tint = colors.muted, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
         }
     }
 }

@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -66,6 +67,13 @@ fun AdminHomeScreen(
     onOpenNoticeComposer: () -> Unit = {},
     onOpenExportCenter: () -> Unit = {},
     onOpenCalculationAudit: () -> Unit = {},
+    onOpenPayments: () -> Unit = {},
+    onOpenPayrollRun: () -> Unit = {},
+    onOpenPayrollInputs: () -> Unit = {},
+    onOpenFinalizeLock: () -> Unit = {},
+    onOpenExceptions: () -> Unit = {},
+    onOpenArrears: () -> Unit = {},
+    onOpenPayQuestions: () -> Unit = {},
     onOpenReports: () -> Unit = {},
     onOpenRecognition: () -> Unit = {},
     onOpenAbout: () -> Unit = {}
@@ -94,12 +102,41 @@ fun AdminHomeScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AdminKpiCard(appStr(R.string.active_employees), "$activeCount", "$archivedCount ${appStr(R.string.archived).lowercase()}", Modifier.weight(1f))
-                AdminKpiCard(appStr(R.string.users_and_roles), "${snapshot.users.size}", localizedText("$multiRoleCount multi-role • $revokedCount revoked", "$multiRoleCount મલ્ટી-રોલ • $revokedCount રદ"), Modifier.weight(1f))
+                AdminKpiCard(
+                    label = appStr(R.string.active_employees),
+                    value = "$activeCount",
+                    subtitle = "$archivedCount ${appStr(R.string.archived).lowercase()}",
+                    icon = Icons.Rounded.Groups,
+                    accent = colors.primary,
+                    modifier = Modifier.weight(1f)
+                )
+                AdminKpiCard(
+                    label = appStr(R.string.users_and_roles),
+                    value = "${snapshot.users.size}",
+                    subtitle = localizedText("$multiRoleCount multi-role • $revokedCount revoked", "$multiRoleCount મલ્ટી-રોલ • $revokedCount રદ"),
+                    icon = Icons.Rounded.VerifiedUser,
+                    accent = colors.primary,
+                    modifier = Modifier.weight(1f)
+                )
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AdminKpiCard(appStr(R.string.departments), "${snapshot.departments.count { it.active }}", "${snapshot.designations.size} ${appStr(R.string.designations).lowercase()}", Modifier.weight(1f))
-                AdminKpiCard(localizedText("Open alerts", "ખુલ્લી ચેતવણીઓ"), "${pendingCorrections + snapshot.noticesForCurrentUser().count { !it.isRead }}", localizedText("$pendingCorrections attendance reqs", "$pendingCorrections હાજરી વિનંતી"), Modifier.weight(1f))
+                AdminKpiCard(
+                    label = appStr(R.string.departments),
+                    value = "${snapshot.departments.count { it.active }}",
+                    subtitle = "${snapshot.designations.size} ${appStr(R.string.designations).lowercase()}",
+                    icon = Icons.Rounded.AccountTree,
+                    accent = colors.green,
+                    modifier = Modifier.weight(1f)
+                )
+                val openQueueCount = pendingCorrections + snapshot.noticesForCurrentUser().count { !it.isRead }
+                AdminKpiCard(
+                    label = localizedText("Open alerts", "ખુલ્લી ચેતવણીઓ"),
+                    value = "$openQueueCount",
+                    subtitle = localizedText("$pendingCorrections attendance reqs", "$pendingCorrections હાજરી વિનંતી"),
+                    icon = Icons.Rounded.NotificationsActive,
+                    accent = if (openQueueCount > 0) colors.amber else colors.primary,
+                    modifier = Modifier.weight(1f)
+                )
             }
 
             if (revokedCount > 0 || pendingCorrections > 0) {
@@ -113,66 +150,188 @@ fun AdminHomeScreen(
             } else {
                 StatusNoteBanner(
                     localizedText(
-                        "CityCare admin setup & controls: ${snapshot.departments.size} departments active, SoD enforced on ${snapshot.activePeriod.label}.",
-                        "સિટી કેર એડમિન નિયંત્રણો: ${snapshot.departments.size} વિભાગો સક્રિય, ${snapshot.activePeriod.label} પર SoD લાગુ."
+                        "CityCare admin setup & controls: ${snapshot.departments.size} departments active • ${snapshot.activePeriod.label} (${snapshot.activeRun.state.localizedLabel()}).",
+                        "સિટી કેર એડમિન નિયંત્રણો: ${snapshot.departments.size} વિભાગો સક્રિય • ${snapshot.activePeriod.label}."
                     ),
                     TagTone.READY
                 )
             }
 
+            val activeRolePerms = snapshot.rolePermissions[snapshot.currentUser?.activeRole ?: UserRole.ADMIN].orEmpty()
+
+            val hasPayrollOps = Permission.CALCULATE_PAYROLL in activeRolePerms ||
+                Permission.VIEW_EMPLOYEE_PAYROLL in activeRolePerms ||
+                Permission.ENTER_MANUAL_INPUTS in activeRolePerms ||
+                Permission.IMPORT_FILES in activeRolePerms ||
+                Permission.EDIT_ATTENDANCE_INPUTS in activeRolePerms ||
+                Permission.FINALIZE_LOCK_PAYROLL in activeRolePerms ||
+                Permission.RECORD_PAYMENTS in activeRolePerms ||
+                Permission.REVIEW_EXCEPTIONS in activeRolePerms ||
+                Permission.MANAGE_ARREARS in activeRolePerms ||
+                Permission.ANSWER_PAY_QUESTIONS in activeRolePerms
+
+            if (hasPayrollOps) {
+                CrossSectionHeader(localizedText("Payroll operations", "પેરોલ કામગીરી"))
+                SectionBox {
+                    var opFirst = true
+                    if (Permission.ENTER_MANUAL_INPUTS in activeRolePerms ||
+                        Permission.IMPORT_FILES in activeRolePerms ||
+                        Permission.EDIT_ATTENDANCE_INPUTS in activeRolePerms
+                    ) {
+                        AdminMenuRow(
+                            title = appStr(R.string.payroll_inputs),
+                            subtitle = localizedText("Manual days, calendar sync & CSV/XLSX import", "દિવસો, કેલેન્ડર સિંક અને CSV/XLSX આયાત"),
+                            onClick = onOpenPayrollInputs,
+                            showDivider = !opFirst,
+                            icon = Icons.Rounded.EditNote
+                        )
+                        opFirst = false
+                    }
+                    if (Permission.CALCULATE_PAYROLL in activeRolePerms || Permission.VIEW_EMPLOYEE_PAYROLL in activeRolePerms) {
+                        AdminMenuRow(
+                            title = localizedText("Payroll run & calculation", "પેરોલ રન અને ગણતરી"),
+                            subtitle = "${snapshot.activePeriod.label} • ${MoneyFormatter.formatInr(snapshot.activeSummary.netPayableTotal)}",
+                            onClick = onOpenPayrollRun,
+                            showDivider = !opFirst,
+                            icon = Icons.Rounded.Calculate
+                        )
+                        opFirst = false
+                    }
+                    if (Permission.FINALIZE_LOCK_PAYROLL in activeRolePerms) {
+                        AdminMenuRow(
+                            title = localizedText("Approve & lock payroll", "પેરોલ મંજૂર અને લોક કરો"),
+                            subtitle = localizedText("${snapshot.activePeriod.label} • Status: ${snapshot.activeRun.state.localizedLabel()}", "${snapshot.activePeriod.label} • સ્થિતિ: ${snapshot.activeRun.state.localizedLabel()}"),
+                            onClick = onOpenFinalizeLock,
+                            showDivider = !opFirst,
+                            icon = Icons.Rounded.Lock,
+                            iconBg = if (snapshot.activeRun.state == PayrollRunState.FINALIZED_LOCKED) colors.green.copy(alpha = 0.14f) else colors.amber.copy(alpha = 0.14f),
+                            iconTint = if (snapshot.activeRun.state == PayrollRunState.FINALIZED_LOCKED) colors.green else colors.amber
+                        )
+                        opFirst = false
+                    }
+                    if (Permission.RECORD_PAYMENTS in activeRolePerms) {
+                        AdminMenuRow(
+                            title = appStr(R.string.payments),
+                            subtitle = localizedText("Record & lock salary payment batches", "પગાર ચુકવણી બેચ નોંધો અને PAID લોક કરો"),
+                            onClick = onOpenPayments,
+                            showDivider = !opFirst,
+                            icon = Icons.Rounded.Payments,
+                            iconBg = colors.green.copy(alpha = 0.14f),
+                            iconTint = colors.green
+                        )
+                        opFirst = false
+                    }
+                    if (Permission.REVIEW_EXCEPTIONS in activeRolePerms || Permission.REVIEW_CORRECTION_REQUESTS in activeRolePerms) {
+                        val exCount = snapshot.activeSummary.pendingCount + snapshot.activeSummary.blockedCount
+                        AdminMenuRow(
+                            title = localizedText("Exceptions & attendance requests", "અપવાદો અને હાજરી વિનંતીઓ"),
+                            subtitle = localizedText("$exCount run exception(s) • $pendingCorrections correction(s)", "$exCount અપવાદો • $pendingCorrections સુધારા"),
+                            onClick = onOpenExceptions,
+                            showDivider = !opFirst,
+                            icon = Icons.Rounded.Checklist
+                        )
+                        opFirst = false
+                    }
+                    if (Permission.MANAGE_ARREARS in activeRolePerms) {
+                        AdminMenuRow(
+                            title = appStr(R.string.arrears),
+                            subtitle = localizedText("${snapshot.arrears.size} adjustment(s) on record", "${snapshot.arrears.size} એરિયર્સ નોંધાયેલ"),
+                            onClick = onOpenArrears,
+                            showDivider = !opFirst,
+                            icon = Icons.Rounded.Update
+                        )
+                        opFirst = false
+                    }
+                    if (Permission.ANSWER_PAY_QUESTIONS in activeRolePerms) {
+                        val openQueries = snapshot.payQuestions.count { !it.answered }
+                        AdminMenuRow(
+                            title = appStr(R.string.pay_questions),
+                            subtitle = localizedText("$openQueries open employee query(s)", "$openQueries ખુલ્લા પ્રશ્નો"),
+                            onClick = onOpenPayQuestions,
+                            showDivider = !opFirst,
+                            icon = Icons.Rounded.Forum
+                        )
+                    }
+                }
+            }
+
             CrossSectionHeader(appStr(R.string.org_and_setup))
             SectionBox {
-                AdminMenuRow(
-                    localizedText("Departments, designations & categories", "વિભાગો, હોદ્દાઓ અને શ્રેણીઓ"),
-                    localizedText("Code-protected unit structure (${snapshot.departments.size} depts)", "કોડ-સુરક્ષિત એકમ માળખું (${snapshot.departments.size} વિભાગ)"),
-                    onOpenDepartments, showDivider = false
-                )
-                AdminMenuRow(
-                    localizedText("Users, multi-role & device access", "વપરાશકર્તાઓ, મલ્ટી-રોલ અને ઉપકરણ ઍક્સેસ"),
-                    localizedText("Assign roles, SoD warnings & device sessions", "ભૂમિકાઓ, SoD ચેતવણી અને સત્રો"),
-                    onOpenUsers
-                )
-                AdminMenuRow(
-                    localizedText("Compose hospital notice", "હોસ્પિટલ સૂચના લખો"),
-                    localizedText("Audience, priority, expiry & acknowledgement", "શ્રોતા, પ્રાથમિકતા, અવધિ અને સ્વીકૃતિ"),
-                    onOpenNoticeComposer
-                )
+                var orgFirst = true
+                if (Permission.MANAGE_DEPARTMENTS in activeRolePerms) {
+                    AdminMenuRow(
+                        localizedText("Departments, designations & pay rules", "વિભાગો, હોદ્દાઓ અને પગાર નિયમો"),
+                        localizedText("${snapshot.departments.size} depts • Dept × Category salary matrix", "${snapshot.departments.size} વિભાગો • વિભાગ × શ્રેણી પગાર"),
+                        onOpenDepartments, showDivider = !orgFirst, icon = Icons.Rounded.AccountTree
+                    )
+                    orgFirst = false
+                }
+                if (Permission.MANAGE_USERS_ROLES in activeRolePerms) {
+                    AdminMenuRow(
+                        localizedText("Users, multi-role & permission matrix", "વપરાશકર્તાઓ, ભૂમિકાઓ અને પરવાનગી મેટ્રિક્સ"),
+                        localizedText("Assign roles, edit permissions & device sessions", "ભૂમિકાઓ, પરવાનગીઓ અને સત્રો"),
+                        onOpenUsers, showDivider = !orgFirst, icon = Icons.Rounded.AdminPanelSettings
+                    )
+                    orgFirst = false
+                }
+                if (Permission.MANAGE_NOTICES in activeRolePerms) {
+                    AdminMenuRow(
+                        localizedText("Compose hospital notice", "હોસ્પિટલ સૂચના લખો"),
+                        localizedText("Audience, priority, expiry & acknowledgement", "શ્રોતા, પ્રાથમિકતા, અવધિ અને સ્વીકૃતિ"),
+                        onOpenNoticeComposer, showDivider = !orgFirst, icon = Icons.Rounded.Campaign
+                    )
+                    orgFirst = false
+                }
                 AdminMenuRow(
                     appStr(R.string.notices),
                     localizedText("Review active notices (${snapshot.noticesForCurrentUser().count { !it.isRead }} unread)", "સક્રિય સૂચનાઓ જુઓ (${snapshot.noticesForCurrentUser().count { !it.isRead }} ન વાંચેલ)"),
-                    onOpenNotices
+                    onOpenNotices, showDivider = !orgFirst, icon = Icons.Rounded.Notifications
                 )
             }
 
             CrossSectionHeader(appStr(R.string.payroll_controls_exports_audit))
             SectionBox {
-                AdminMenuRow(
-                    appStr(R.string.export_center),
-                    localizedText("CSV, Excel (.xlsx), PDF, Print & 11 datasets", "CSV, Excel (.xlsx), PDF, પ્રિન્ટ અને 11 ડેટાસેટ"),
-                    onOpenExportCenter, showDivider = false
-                )
-                AdminMenuRow(
-                    appStr(R.string.payroll_settings),
-                    "${appStr(R.string.payroll_settings_sub)} (${snapshot.rules.roundingMode.localizedLabel()})",
-                    onOpenPayrollSettings
-                )
+                var ctrlFirst = true
+                if (Permission.EXPORT_RECORDS in activeRolePerms) {
+                    AdminMenuRow(
+                        appStr(R.string.export_center),
+                        localizedText("CSV, Excel (.xlsx), PDF, Print & 11 datasets", "CSV, Excel (.xlsx), PDF, પ્રિન્ટ અને 11 ડેટાસેટ"),
+                        onOpenExportCenter, showDivider = !ctrlFirst, icon = Icons.Rounded.TableView
+                    )
+                    ctrlFirst = false
+                }
+                if (Permission.MANAGE_PAYROLL_SETTINGS in activeRolePerms) {
+                    AdminMenuRow(
+                        appStr(R.string.payroll_settings),
+                        "${appStr(R.string.payroll_settings_sub)} (${snapshot.rules.roundingMode.localizedLabel()})",
+                        onOpenPayrollSettings, showDivider = !ctrlFirst, icon = Icons.Rounded.Tune
+                    )
+                    ctrlFirst = false
+                }
                 AdminMenuRow(
                     appStr(R.string.calculation_audit),
                     localizedText("Verified rules & formula checks (${snapshot.calculationAuditFindings.size} items)", "ચકાસાયેલ નિયમો અને સૂત્ર તપાસ (${snapshot.calculationAuditFindings.size})"),
-                    onOpenCalculationAudit
+                    onOpenCalculationAudit, showDivider = !ctrlFirst, icon = Icons.Rounded.FactCheck
                 )
-                AdminMenuRow(appStr(R.string.audit_log), appStr(R.string.audit_log_sub), onOpenAuditLog)
-                AdminMenuRow(
-                    appStr(R.string.nav_reports),
-                    localizedText("Trend, department bars, waterfall & attendance mix", "વલણ, વિભાગ બાર, વોટરફોલ અને હાજરી"),
-                    onOpenReports
-                )
-                AdminMenuRow(
-                    appStr(R.string.appreciation_recognition),
-                    localizedText("Manage hospital non-pay awards", "હોસ્પિટલ પ્રશંસા પુરસ્કારો સંચાલિત કરો"),
-                    onOpenRecognition
-                )
-                AdminMenuRow(appStr(R.string.about_developer), "Viraj Garach • Atmiya University", onOpenAbout)
+                ctrlFirst = false
+                if (Permission.VIEW_AUDIT_LOG in activeRolePerms) {
+                    AdminMenuRow(appStr(R.string.audit_log), appStr(R.string.audit_log_sub), onOpenAuditLog, icon = Icons.Rounded.History)
+                }
+                if (Permission.VIEW_REPORTS in activeRolePerms) {
+                    AdminMenuRow(
+                        appStr(R.string.nav_reports),
+                        localizedText("Trend, department bars, waterfall & attendance mix", "વલણ, વિભાગ બાર, વોટરફોલ અને હાજરી"),
+                        onOpenReports, icon = Icons.Rounded.BarChart
+                    )
+                }
+                if (Permission.MANAGE_RECOGNITION in activeRolePerms) {
+                    AdminMenuRow(
+                        appStr(R.string.appreciation_recognition),
+                        localizedText("Manage hospital non-pay awards", "હોસ્પિટલ પ્રશંસા પુરસ્કારો સંચાલિત કરો"),
+                        onOpenRecognition, icon = Icons.Rounded.WorkspacePremium
+                    )
+                }
+                AdminMenuRow(appStr(R.string.about_developer), "Viraj Garach • Atmiya University", onOpenAbout, icon = Icons.Rounded.Info)
             }
 
             Spacer(Modifier.height(4.dp))
@@ -182,16 +341,40 @@ fun AdminHomeScreen(
 }
 
 @Composable
-private fun AdminKpiCard(label: String, value: String, subtitle: String, modifier: Modifier = Modifier) {
+private fun AdminKpiCard(
+    label: String,
+    value: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    icon: ImageVector = Icons.Rounded.Analytics,
+    accent: Color = LocalPayStripColors.current.primary
+) {
     val colors = LocalPayStripColors.current
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = colors.card,
         border = BorderStroke(1.dp, colors.line)
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(label, style = PayStripTypography.Caption, color = colors.muted, maxLines = 1)
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(label, style = PayStripTypography.Caption, color = colors.muted, maxLines = 1, modifier = Modifier.weight(1f))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = accent.copy(alpha = 0.14f)
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.padding(5.dp).size(16.dp)
+                    )
+                }
+            }
             Text(value, style = PayStripTypography.AmountLarge, color = colors.ink)
             Text(subtitle, style = PayStripTypography.Caption, color = colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -199,17 +382,40 @@ private fun AdminKpiCard(label: String, value: String, subtitle: String, modifie
 }
 
 @Composable
-private fun AdminMenuRow(title: String, subtitle: String, onClick: () -> Unit, showDivider: Boolean = true) {
+private fun AdminMenuRow(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    showDivider: Boolean = true,
+    icon: ImageVector = Icons.Rounded.ChevronRight,
+    iconBg: Color? = null,
+    iconTint: Color? = null
+) {
     val colors = LocalPayStripColors.current
     if (showDivider) HorizontalDivider(color = colors.line)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 60.dp)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = iconBg ?: colors.primary.copy(alpha = 0.12f),
+            modifier = Modifier.size(38.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint ?: colors.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = PayStripTypography.BodyBold, color = colors.ink)
             Text(subtitle, style = PayStripTypography.Caption, color = colors.muted)
@@ -240,8 +446,10 @@ fun UsersAndRolesScreen(
     var inviteRoleIdx by remember { mutableIntStateOf(0) }
     var revokeTargetIdx by remember { mutableIntStateOf(0) }
     var showMatrix by remember { mutableStateOf(false) }
+    var draftMatrix by remember(snapshot.rolePermissions) { mutableStateOf(snapshot.rolePermissions) }
+    var showMatrixConfirm by remember { mutableStateOf(false) }
     var banner by remember { mutableStateOf<Pair<String, TagTone>?>(null) }
-    val roles = listOf(UserRole.EMPLOYEE, UserRole.OPERATOR, UserRole.APPROVER, UserRole.ADMIN)
+    val roles = listOf(UserRole.EMPLOYEE, UserRole.OPERATOR, UserRole.ADMIN)
 
     Scaffold(
         containerColor = colors.background,
@@ -261,21 +469,18 @@ fun UsersAndRolesScreen(
             }
         }
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            if (banner != null) StatusNoteBanner(banner!!.first, banner!!.second)
-
-            SectionBox {
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                SectionBox {
                 snapshot.users.forEachIndexed { idx, u ->
                     if (idx > 0) HorizontalDivider(color = colors.line)
                     val isSelf = currentUser?.userId == u.userId
-                    val hasSodPair = RolePermissionPolicy.hasOperatorApproverConflict(u.effectiveRoles)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -298,7 +503,7 @@ fun UsersAndRolesScreen(
                             Text(
                                 text = "${u.staffId} • ${u.rolesSummary}",
                                 style = PayStripTypography.Caption,
-                                color = if (hasSodPair) colors.amber else colors.primary
+                                color = colors.primary
                             )
                             Text(
                                 text = if (u.sessionRevoked) "Session revoked" else "${u.registeredDevices.size} device(s) • ${u.deviceLabel}",
@@ -340,56 +545,138 @@ fun UsersAndRolesScreen(
             )
 
             if (showMatrix) {
-                CrossSectionHeader("Role Permission Matrix (Domain-Enforced)")
+                CrossSectionHeader("Role Permission Matrix (Admin-Editable)")
+                StatusNoteBanner(
+                    localizedText(
+                        "Changes enforce live across screens & backend saves. Core Admin governance and Employee View Own Payslip stay protected.",
+                        "ફેરફારો તરત જ સ્ક્રીન અને બેકએન્ડ પર લાગુ થશે. મુખ્ય એડમિન સુરક્ષા નિયમો લોક રહે છે."
+                    ),
+                    TagTone.PENDING
+                )
                 SectionBox {
-                    val keyPerms = listOf(
-                        "Own payslips & calendar" to Permission.VIEW_OWN_PAYSLIP,
-                        "Edit employees & inputs" to Permission.EDIT_EMPLOYEE_PAYROLL,
-                        "Import spreadsheets" to Permission.IMPORT_FILES,
-                        "Approve payroll runs" to Permission.APPROVE_PAYROLL,
-                        "Finalize & lock run" to Permission.FINALIZE_LOCK_PAYROLL,
-                        "Manage depts & notices" to Permission.MANAGE_DEPARTMENTS,
-                        "Users & role assignments" to Permission.MANAGE_USERS_ROLES,
-                        "Export datasets" to Permission.EXPORT_RECORDS
+                    val capabilityGroups: List<Pair<String, Set<Permission>>> = listOf(
+                        "Own payslips & calendar" to setOf(Permission.VIEW_OWN_PAYSLIP),
+                        "View all staff payroll" to setOf(Permission.VIEW_EMPLOYEE_PAYROLL),
+                        "Edit employee profiles" to setOf(Permission.EDIT_EMPLOYEE_PAYROLL),
+                        "Payroll inputs & calculation" to setOf(
+                            Permission.EDIT_SALARY_STRUCTURES,
+                            Permission.ENTER_MANUAL_INPUTS,
+                            Permission.EDIT_ATTENDANCE_INPUTS,
+                            Permission.CALCULATE_PAYROLL,
+                            Permission.REVIEW_EXCEPTIONS
+                        ),
+                        "Import spreadsheets" to setOf(Permission.IMPORT_FILES),
+                        "Approve & lock payroll run" to setOf(Permission.FINALIZE_LOCK_PAYROLL, Permission.ISSUE_PAYSLIPS),
+                        "Record & lock PAID batches" to setOf(Permission.RECORD_PAYMENTS),
+                        "Arrears & pay questions" to setOf(
+                            Permission.MANAGE_ARREARS,
+                            Permission.ANSWER_PAY_QUESTIONS,
+                            Permission.REVIEW_CORRECTION_REQUESTS
+                        ),
+                        "Manage depts & notices" to setOf(
+                            Permission.MANAGE_DEPARTMENTS,
+                            Permission.MANAGE_NOTICES,
+                            Permission.MANAGE_RECOGNITION
+                        ),
+                        "Users, settings & archive" to setOf(
+                            Permission.MANAGE_USERS_ROLES,
+                            Permission.MANAGE_PAYROLL_SETTINGS,
+                            Permission.ARCHIVE_DELETE_EMPLOYEE
+                        ),
+                        "Reports & audit log" to setOf(Permission.VIEW_REPORTS, Permission.VIEW_AUDIT_LOG),
+                        "Export datasets" to setOf(Permission.EXPORT_RECORDS)
                     )
-                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                        Text("Capability", style = PayStripTypography.Caption, fontWeight = FontWeight.Bold, color = colors.ink, modifier = Modifier.weight(1.8f))
-                        listOf("EMP", "OPR", "APR", "ADM").forEach { col ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Capability", style = PayStripTypography.Caption, fontWeight = FontWeight.Bold, color = colors.ink, modifier = Modifier.weight(1.7f))
+                        listOf("EMP", "OPR", "ADM").forEach { col ->
                             Text(col, style = PayStripTypography.Caption, fontWeight = FontWeight.Bold, color = colors.primary, modifier = Modifier.weight(0.6f))
                         }
                     }
-                    keyPerms.forEach { (label, perm) ->
+                    capabilityGroups.forEach { (label, permGroup) ->
                         HorizontalDivider(color = colors.line)
-                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(label, style = PayStripTypography.Caption, color = colors.ink, modifier = Modifier.weight(1.8f))
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, style = PayStripTypography.Caption, color = colors.ink, modifier = Modifier.weight(1.7f))
                             roles.forEach { r ->
-                                val ok = RolePermissionPolicy.hasPermission(r, perm)
-                                Text(
-                                    text = if (ok) "✓" else "—",
-                                    color = if (ok) colors.green else colors.muted,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.weight(0.6f)
-                                )
+                                val currentSet = draftMatrix[r].orEmpty()
+                                val checked = permGroup.all { it in currentSet }
+                                val hasMandatory = permGroup.any { RolePermissionPolicy.isMandatoryPermission(r, it) }
+                                Box(modifier = Modifier.weight(0.6f)) {
+                                    Checkbox(
+                                        checked = checked,
+                                        enabled = !hasMandatory,
+                                        onCheckedChange = { enable ->
+                                            val nextForRole = if (enable) {
+                                                currentSet + permGroup
+                                            } else {
+                                                (currentSet - permGroup) + RolePermissionPolicy.mandatoryPermissionsFor(r)
+                                            }
+                                            draftMatrix = draftMatrix + (r to nextForRole)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
                 }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TactileButton(
+                        text = localizedText("Reset defaults", "ડિફૉલ્ટ રીસેટ"),
+                        style = TactileButtonStyle.SECONDARY,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            viewModel.resetRolePermissionMatrix { res ->
+                                banner = when (res) {
+                                    is ActionResult.Success -> res.message to TagTone.READY
+                                    is ActionResult.Failure -> res.message to TagTone.BLOCKED
+                                }
+                            }
+                        }
+                    )
+                    TactileButton(
+                        text = localizedText("Save matrix", "મેટ્રિક્સ સાચવો"),
+                        modifier = Modifier.weight(1f),
+                        onClick = { showMatrixConfirm = true }
+                    )
+                }
             }
 
-            CrossSectionHeader("Separation of duties rule")
-            StatusNoteBanner(
-                "A user holding Operator + Approver (e.g. Dev Trivedi) can view/switch modes, but cannot approve any run they prepared or contributed edits to.",
-                TagTone.PENDING
-            )
-
             TactileButton("Revoke a lost phone", style = TactileButtonStyle.DANGER, leadingIcon = Icons.Rounded.PhonelinkErase, onClick = { activeSheet = "revoke" })
+            Spacer(Modifier.height(24.dp))
+            }
+            FloatingFeedbackBanner(
+                banner = banner,
+                onDismiss = { banner = null },
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
         }
+    }
+
+    if (showMatrixConfirm) {
+        AppLockConfirmSheet(
+            title = localizedText("Save Role Permission Matrix?", "ભૂમિકા પરવાનગી મેટ્રિક્સ સાચવવું?"),
+            subtitle = localizedText(
+                "Applies updated Employee, Operator & Admin permissions immediately across UI & repository guards.",
+                "કર્મચારી, ઓપરેટર અને એડમિન પરવાનગીઓ તરત જ લાગુ થશે."
+            ),
+            confirmButtonText = localizedText("Confirm & Save", "પુષ્ટિ કરો અને સાચવો"),
+            appLockEnabled = snapshot.preferences.appLockEnabled,
+            onVerifyPassword = { pw, cb -> viewModel.verifyPasswordForAppLock(pw, cb) },
+            onConfirm = {
+                showMatrixConfirm = false
+                viewModel.saveRolePermissionMatrix(draftMatrix) { res ->
+                    banner = when (res) {
+                        is ActionResult.Success -> res.message to TagTone.READY
+                        is ActionResult.Failure -> res.message to TagTone.BLOCKED
+                    }
+                }
+            },
+            onDismiss = { showMatrixConfirm = false }
+        )
     }
 
     when (activeSheet) {
         "edit_roles" -> editingUser?.let { target ->
             val isSelf = currentUser?.userId == target.userId
-            val hasConflict = RolePermissionPolicy.hasOperatorApproverConflict(draftRoles)
             ModalBottomSheet(onDismissRequest = { activeSheet = null }, containerColor = colors.card) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding(),
@@ -421,9 +708,6 @@ fun UsersAndRolesScreen(
                                 Text(r.summary, style = PayStripTypography.Caption, color = colors.muted)
                             }
                         }
-                    }
-                    if (hasConflict) {
-                        StatusNoteBanner("SoD alert: Combining Operator + Approver triggers per-run preparer/contributor blocking.", TagTone.PENDING)
                     }
                     TactileButton("Save role set", enabled = !isSelf && draftRoles.isNotEmpty(), onClick = {
                         viewModel.updateUserRoles(target.userId, draftRoles) { res ->
@@ -621,11 +905,8 @@ fun PayrollSettingsScreen(
     var pfFlatText by remember(rules) { mutableStateOf(rules.pfFlatAmount.stripTrailingZeros().toPlainString()) }
     var ptFlatText by remember(rules) { mutableStateOf(rules.ptFlatAmount.stripTrailingZeros().toPlainString()) }
     var otRateText by remember(rules) { mutableStateOf(rules.overtimeHourlyRate.stripTrailingZeros().toPlainString()) }
-    var unpaidRateText by remember(rules) { mutableStateOf(rules.unpaidLeaveDailyRate.stripTrailingZeros().toPlainString()) }
     val roundingModes = listOf(RoundingModeSetting.NEAREST_RUPEE, RoundingModeSetting.EXACT_PAISE)
     var roundingIdx by remember(rules) { mutableIntStateOf(roundingModes.indexOf(rules.roundingMode).coerceAtLeast(0)) }
-    val sepOptions = listOf(appStr(R.string.no) to false, appStr(R.string.yes) to true)
-    var sepIdx by remember(rules) { mutableIntStateOf(if (rules.preparerMayApprove) 1 else 0) }
     var showConfirmSheet by remember { mutableStateOf(false) }
     var banner by remember { mutableStateOf<Pair<String, TagTone>?>(null) }
 
@@ -649,8 +930,7 @@ fun PayrollSettingsScreen(
                             cutoffDayRaw = cutoffDayText,
                             pfFlatRaw = pfFlatText,
                             ptFlatRaw = ptFlatText,
-                            overtimeRateRaw = otRateText,
-                            unpaidLeaveRateRaw = unpaidRateText
+                            overtimeRateRaw = otRateText
                         )
                     ) {
                         is InputValidationEngine.PayrollSettingsValidation.Invalid -> {
@@ -665,18 +945,18 @@ fun PayrollSettingsScreen(
             }
         }
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            StatusNoteBanner(
-                appStr(R.string.settings_policy_banner_fmt, rules.version),
-                TagTone.PENDING
-            )
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                StatusNoteBanner(
+                    appStr(R.string.settings_policy_banner_fmt, rules.version),
+                    TagTone.PENDING
+                )
 
             CrossSectionHeader(appStr(R.string.section_periods))
             SectionBox {
@@ -716,14 +996,6 @@ fun PayrollSettingsScreen(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 leadingIcon = Icons.Rounded.Schedule
             )
-            PayStripTextField(
-                label = appStr(R.string.unpaid_leave_rate_label),
-                value = unpaidRateText,
-                onValueChange = { unpaidRateText = it; banner = null },
-                placeholder = "1450",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                leadingIcon = Icons.Rounded.EventBusy
-            )
 
             PayStripDropdownField(
                 label = appStr(R.string.net_pay_rounding),
@@ -732,20 +1004,24 @@ fun PayrollSettingsScreen(
                 onSelect = { roundingIdx = it }
             )
 
-            CrossSectionHeader(appStr(R.string.section_approval_import))
-            PayStripDropdownField(
-                label = appStr(R.string.preparer_may_approve),
-                selectedText = sepOptions[sepIdx].first,
-                options = sepOptions.map { it.first },
-                onSelect = { sepIdx = it }
-            )
+            CrossSectionHeader(localizedText("Leave formula & imports", "રજા સૂત્ર અને આયાત"))
             SectionBox {
-                KeyValueRow(appStr(R.string.import_types), rules.supportedImportTypes, showTopDivider = false)
+                KeyValueRow(
+                    localizedText("Unpaid leave deduction", "બિન-ચૂકવેલ રજા કપાત"),
+                    localizedText("(Basic + Allowances) ÷ Month days", "(બેઝિક + ભથ્થા) ÷ મહિનાના દિવસો"),
+                    showTopDivider = false
+                )
+                KeyValueRow(appStr(R.string.import_types), rules.supportedImportTypes)
             }
 
             Text(appStr(R.string.settings_footer_note), style = PayStripTypography.Caption, color = colors.muted)
-
-            if (banner != null) StatusNoteBanner(banner!!.first, banner!!.second)
+            Spacer(Modifier.height(24.dp))
+            }
+            FloatingFeedbackBanner(
+                banner = banner,
+                onDismiss = { banner = null },
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
         }
     }
 
@@ -764,7 +1040,7 @@ fun PayrollSettingsScreen(
                 SectionBox {
                     KeyValueRow(appStr(R.string.input_cutoff), "${cutoffDayText}th", showTopDivider = false)
                     KeyValueRow("PF / PT", "₹$pfFlatText / ₹$ptFlatText")
-                    KeyValueRow("OT / Leave", "₹$otRateText/hr • ₹$unpaidRateText/day")
+                    KeyValueRow("OT rate", "₹$otRateText/hr")
                     KeyValueRow(appStr(R.string.net_pay_rounding), roundingModes[roundingIdx].localizedLabel())
                 }
                 TactileButton(appStr(R.string.confirm), onClick = {
@@ -773,9 +1049,7 @@ fun PayrollSettingsScreen(
                         pfFlatRaw = pfFlatText,
                         ptFlatRaw = ptFlatText,
                         overtimeRateRaw = otRateText,
-                        unpaidLeaveRateRaw = unpaidRateText,
-                        roundingMode = roundingModes[roundingIdx],
-                        preparerMayApprove = sepOptions[sepIdx].second
+                        roundingMode = roundingModes[roundingIdx]
                     ) { res ->
                         showConfirmSheet = false
                         banner = when (res) {

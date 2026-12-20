@@ -6,9 +6,8 @@ import java.time.LocalDateTime
 
 enum class UserRole(val label: String, val summary: String) {
     EMPLOYEE("Employee", "Sees own payslips, attendance calendar, and pay queries."),
-    OPERATOR("Operator", "Edits employee records and inputs, prepares runs. Cannot approve."),
-    APPROVER("Approver", "Reviews every employee in a run, approves or sends back."),
-    ADMIN("Admin", "Manages departments, users, multi-role access, notices, and settings.")
+    OPERATOR("Operator", "Edits inputs, syncs attendance, calculates, finalizes payroll, and records payments."),
+    ADMIN("Admin", "Manages departments, users, notices, payroll settings, and salary payments.")
 }
 
 enum class Permission {
@@ -20,9 +19,9 @@ enum class Permission {
     EDIT_ATTENDANCE_INPUTS,
     CALCULATE_PAYROLL,
     REVIEW_EXCEPTIONS,
-    APPROVE_PAYROLL,
     FINALIZE_LOCK_PAYROLL,
     ISSUE_PAYSLIPS,
+    RECORD_PAYMENTS,
     VIEW_OWN_PAYSLIP,
     VIEW_REPORTS,
     EXPORT_RECORDS,
@@ -112,9 +111,6 @@ enum class PayrollRunState(val displayName: String) {
     DRAFT("Draft"),
     INPUT_VALIDATION("Validating inputs"),
     CALCULATED("Calculated"),
-    REVIEW_REQUIRED("Awaiting approval"),
-    RETURNED_FOR_CORRECTION("Returned for correction"),
-    APPROVED("Approved"),
     FINALIZED_LOCKED("Locked")
 }
 
@@ -127,7 +123,7 @@ enum class SyncStatus(val label: String, val detail: String) {
     SYNCED("Sync complete", "All changes are saved."),
     QUEUED("Sync pending", "Drafts saved on this phone."),
     SYNCING("Syncing", "Draft changes are uploading."),
-    OFFLINE("Offline", "Drafts stay on this phone. Approval needs a connection."),
+    OFFLINE("Offline", "Drafts stay on this phone. Finalizing needs a connection."),
     SYNC_FAILED("Sync failed", "Changes are still on this phone.")
 }
 
@@ -209,14 +205,6 @@ enum class ExportSortField(val displayName: String) {
     NET_PAY("Net pay")
 }
 
-enum class ApproverEmployeeStatus(val displayName: String) {
-    TO_REVIEW("To review"),
-    REVIEWED("Reviewed"),
-    PENDING("Pending"),
-    BLOCKED("Blocked"),
-    FLAGGED("Flagged")
-}
-
 enum class AuditFindingStatus(val displayName: String) {
     VERIFIED("Verified"),
     FIXED("Fixed"),
@@ -243,7 +231,9 @@ data class DepartmentMaster(
     val description: String = "",
     val active: Boolean = true,
     val bgHex: Long = 0xFFCDEBE7,
-    val accentHex: Long = 0xFF0B7A75
+    val accentHex: Long = 0xFF0B7A75,
+    val defaultBasicSalary: BigDecimal = BigDecimal("28000"),
+    val defaultAllowances: BigDecimal = BigDecimal("8000")
 )
 
 data class DesignationMaster(
@@ -256,7 +246,17 @@ data class DesignationMaster(
 data class CategoryMaster(
     val id: String,
     val name: String,
-    val active: Boolean = true
+    val active: Boolean = true,
+    val defaultBasicSalary: BigDecimal = BigDecimal.ZERO,
+    val defaultAllowances: BigDecimal = BigDecimal.ZERO
+)
+
+data class DepartmentCategorySalaryMaster(
+    val id: String,
+    val departmentCode: String,
+    val categoryName: String,
+    val defaultBasicSalary: BigDecimal,
+    val defaultAllowances: BigDecimal
 )
 
 data class SalaryRevision(
@@ -410,10 +410,8 @@ data class ComplianceRuleSet(
     val pfFlatAmount: BigDecimal,
     val ptFlatAmount: BigDecimal,
     val overtimeHourlyRate: BigDecimal,
-    val unpaidLeaveDailyRate: BigDecimal,
     val overtimeWarningThresholdHours: Int,
     val roundingMode: RoundingModeSetting,
-    val preparerMayApprove: Boolean,
     val supportedImportTypes: String,
     val recognitionEnabled: Boolean = true,
     val recognitionRankingsEnabled: Boolean = false
@@ -496,7 +494,6 @@ data class PayrollRunRecord(
     val auditRef: String?,
     val returnReason: String?,
     val ruleVersion: String,
-    val reviewedEmployeeIds: Set<String> = emptySet(),
     val flaggedEmployees: Map<String, String> = emptyMap(),
     val contributorIds: Set<String> = setOf(preparedById)
 )

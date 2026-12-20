@@ -329,8 +329,7 @@ object InputValidationEngine {
         val cutoffDay: Int,
         val pfFlatAmount: BigDecimal,
         val ptFlatAmount: BigDecimal,
-        val overtimeHourlyRate: BigDecimal,
-        val unpaidLeaveDailyRate: BigDecimal
+        val overtimeHourlyRate: BigDecimal
     )
 
     sealed interface PayrollSettingsValidation {
@@ -346,8 +345,7 @@ object InputValidationEngine {
         cutoffDayRaw: String,
         pfFlatRaw: String,
         ptFlatRaw: String,
-        overtimeRateRaw: String,
-        unpaidLeaveRateRaw: String
+        overtimeRateRaw: String
     ): PayrollSettingsValidation {
         val cutoff = cutoffDayRaw.trim().toIntOrNull()
         if (cutoff == null || cutoff !in 1..28) {
@@ -368,18 +366,12 @@ object InputValidationEngine {
         if (otRate < BigDecimal.ZERO || otRate > MoneyFormatter.ofRupees(50_000)) {
             return PayrollSettingsValidation.Invalid("Overtime hourly rate must be between ₹0 and ₹50,000.")
         }
-        val leaveRate = MoneyFormatter.ofString(unpaidLeaveRateRaw)
-            ?: return PayrollSettingsValidation.Invalid("Enter a valid unpaid leave daily rate in ₹.")
-        if (leaveRate < BigDecimal.ZERO || leaveRate > MoneyFormatter.ofRupees(100_000)) {
-            return PayrollSettingsValidation.Invalid("Unpaid leave daily rate must be between ₹0 and ₹1,00,000.")
-        }
         return PayrollSettingsValidation.Valid(
             ValidatedPayrollSettings(
                 cutoffDay = cutoff,
                 pfFlatAmount = pf,
                 ptFlatAmount = pt,
-                overtimeHourlyRate = otRate,
-                unpaidLeaveDailyRate = leaveRate
+                overtimeHourlyRate = otRate
             )
         )
     }

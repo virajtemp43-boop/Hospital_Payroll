@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -23,6 +24,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -66,7 +68,16 @@ fun DepartmentsScreen(
     var deptCode by remember { mutableStateOf("") }
     var deptName by remember { mutableStateOf("") }
     var deptDesc by remember { mutableStateOf("") }
+    var deptDefaultBasic by remember { mutableStateOf("") }
+    var deptDefaultAllowances by remember { mutableStateOf("") }
     var deptActive by remember { mutableStateOf(true) }
+
+    var showDeptCatSheet by remember { mutableStateOf(false) }
+    var dcDeptCode by remember { mutableStateOf("") }
+    var dcCatName by remember { mutableStateOf("") }
+    var dcBasic by remember { mutableStateOf("") }
+    var dcAllow by remember { mutableStateOf("") }
+    var selectedMatrixDeptIdx by remember { mutableIntStateOf(0) }
 
     var showDesigSheet by remember { mutableStateOf(false) }
     var editingDesig by remember { mutableStateOf<DesignationMaster?>(null) }
@@ -77,6 +88,8 @@ fun DepartmentsScreen(
     var showCatSheet by remember { mutableStateOf(false) }
     var editingCat by remember { mutableStateOf<CategoryMaster?>(null) }
     var catName by remember { mutableStateOf("") }
+    var catDefaultBasic by remember { mutableStateOf("") }
+    var catDefaultAllowances by remember { mutableStateOf("") }
     var catActive by remember { mutableStateOf(true) }
 
     Scaffold(
@@ -97,7 +110,7 @@ fun DepartmentsScreen(
                     banner = null
                     when (tabIdx) {
                         0 -> {
-                            editingDept = null; deptCode = ""; deptName = ""; deptDesc = ""; deptActive = true
+                            editingDept = null; deptCode = ""; deptName = ""; deptDesc = ""; deptDefaultBasic = "28000"; deptDefaultAllowances = "8000"; deptActive = true
                             showDeptSheet = true
                         }
                         1 -> {
@@ -105,7 +118,7 @@ fun DepartmentsScreen(
                             showDesigSheet = true
                         }
                         else -> {
-                            editingCat = null; catName = ""; catActive = true
+                            editingCat = null; catName = ""; catDefaultBasic = "24000"; catDefaultAllowances = "6000"; catActive = true
                             showCatSheet = true
                         }
                     }
@@ -117,62 +130,66 @@ fun DepartmentsScreen(
             )
         }
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            FilterTabRow(listOf(appStr(R.string.departments), appStr(R.string.designations), appStr(R.string.categories)), tabIdx) { tabIdx = it }
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                FilterTabRow(listOf(appStr(R.string.departments), appStr(R.string.designations), appStr(R.string.categories)), tabIdx) { tabIdx = it }
 
-            if (banner != null) StatusNoteBanner(banner!!.first, banner!!.second)
-
-            when (tabIdx) {
-                0 -> {
-                    Text("Department codes stay permanent once created so historical payslips keep matching.", style = PayStripTypography.Caption, color = colors.muted)
-                    SectionBox {
-                        snapshot.departments.forEachIndexed { idx, dept ->
-                            if (idx > 0) HorizontalDivider(color = colors.line)
-                            val staffCount = snapshot.employees.count {
-                                !it.isArchived && (it.departmentCode.equals(dept.code, true) || it.displayDepartmentName.equals(dept.name, true))
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        editingDept = dept
-                                        deptCode = dept.code
-                                        deptName = dept.name
-                                        deptDesc = dept.description
-                                        deptActive = dept.active
-                                        showDeptSheet = true
-                                    }
-                                    .padding(vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    color = Color(dept.bgHex),
-                                    shape = RoundedCornerShape(8.dp)
+                when (tabIdx) {
+                    0 -> {
+                        Text("Department codes stay permanent once created. Tap any department to edit name or base salary.", style = PayStripTypography.Caption, color = colors.muted)
+                        SectionBox {
+                            snapshot.departments.forEachIndexed { idx, dept ->
+                                if (idx > 0) HorizontalDivider(color = colors.line)
+                                val staffCount = snapshot.employees.count {
+                                    !it.isArchived && (it.departmentCode.equals(dept.code, true) || it.displayDepartmentName.equals(dept.name, true))
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            editingDept = dept
+                                            deptCode = dept.code
+                                            deptName = dept.name
+                                            deptDesc = dept.description
+                                            deptDefaultBasic = dept.defaultBasicSalary.stripTrailingZeros().toPlainString()
+                                            deptDefaultAllowances = dept.defaultAllowances.stripTrailingZeros().toPlainString()
+                                            deptActive = dept.active
+                                            showDeptSheet = true
+                                        }
+                                        .padding(vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        dept.code,
-                                        style = PayStripTypography.Code,
-                                        color = Color(dept.accentHex),
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
+                                    Surface(
+                                        color = Color(dept.bgHex),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            dept.code,
+                                            style = PayStripTypography.Code,
+                                            color = Color(dept.accentHex),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(dept.name, style = PayStripTypography.BodyBold, color = colors.ink)
+                                        Text(
+                                            "Base: ${com.hospitalpayroll.paystrip.domain.money.MoneyFormatter.formatInr(dept.defaultBasicSalary)} + ${com.hospitalpayroll.paystrip.domain.money.MoneyFormatter.formatInr(dept.defaultAllowances)} • $staffCount active staff",
+                                            style = PayStripTypography.Caption,
+                                            color = colors.muted
+                                        )
+                                    }
+                                    HospitalTag(if (dept.active) "Active" else "Inactive", if (dept.active) TagTone.READY else TagTone.PENDING)
                                 }
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(dept.name, style = PayStripTypography.BodyBold, color = colors.ink)
-                                    Text("${dept.description.ifBlank { "Hospital department" }} • $staffCount active staff", style = PayStripTypography.Caption, color = colors.muted)
-                                }
-                                HospitalTag(if (dept.active) "Active" else "Inactive", if (dept.active) TagTone.READY else TagTone.PENDING)
                             }
                         }
                     }
-                }
 
                 1 -> {
                     SectionBox {
@@ -211,20 +228,82 @@ fun DepartmentsScreen(
                                     .clickable {
                                         editingCat = cat
                                         catName = cat.name
+                                        catDefaultBasic = cat.defaultBasicSalary.stripTrailingZeros().toPlainString()
+                                        catDefaultAllowances = cat.defaultAllowances.stripTrailingZeros().toPlainString()
                                         catActive = cat.active
                                         showCatSheet = true
                                     }
                                     .padding(vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(cat.name, style = PayStripTypography.BodyBold, color = colors.ink, modifier = Modifier.weight(1f))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(cat.name, style = PayStripTypography.BodyBold, color = colors.ink)
+                                    Text(
+                                        "Global default: ${com.hospitalpayroll.paystrip.domain.money.MoneyFormatter.formatInr(cat.defaultBasicSalary)} + ${com.hospitalpayroll.paystrip.domain.money.MoneyFormatter.formatInr(cat.defaultAllowances)}",
+                                        style = PayStripTypography.Caption,
+                                        color = colors.muted
+                                    )
+                                }
                                 HospitalTag(if (cat.active) "Active" else "Inactive", if (cat.active) TagTone.READY else TagTone.PENDING)
+                            }
+                        }
+                    }
+
+                    if (snapshot.departments.isNotEmpty() && snapshot.categories.isNotEmpty()) {
+                        CrossSectionHeader(localizedText("Department × Category Salary Rules", "વિભાગ × શ્રેણી પગાર નિયમો"))
+                        val safeDeptIdx = selectedMatrixDeptIdx.coerceIn(0, snapshot.departments.lastIndex)
+                        val activeDept = snapshot.departments[safeDeptIdx]
+                        PayStripDropdownField(
+                            label = localizedText("Select department", "વિભાગ પસંદ કરો"),
+                            selectedText = "${activeDept.name} (${activeDept.code})",
+                            options = snapshot.departments.map { "${it.name} (${it.code})" }
+                        ) { selectedMatrixDeptIdx = it }
+
+                        SectionBox {
+                            snapshot.categories.forEachIndexed { idx, cat ->
+                                if (idx > 0) HorizontalDivider(color = colors.line)
+                                val existingRule = snapshot.deptCategorySalaries.firstOrNull {
+                                    it.departmentCode.equals(activeDept.code, ignoreCase = true) &&
+                                        it.categoryName.equals(cat.name, ignoreCase = true)
+                                }
+                                val fallbackPair = com.hospitalpayroll.paystrip.domain.seed.CityCareSeedData.defaultDeptCategorySalary(activeDept.code, cat.name)
+                                val b = existingRule?.defaultBasicSalary ?: fallbackPair.first
+                                val a = existingRule?.defaultAllowances ?: fallbackPair.second
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            dcDeptCode = activeDept.code
+                                            dcCatName = cat.name
+                                            dcBasic = b.stripTrailingZeros().toPlainString()
+                                            dcAllow = a.stripTrailingZeros().toPlainString()
+                                            showDeptCatSheet = true
+                                        }
+                                        .padding(vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("${activeDept.name} • ${cat.name}", style = PayStripTypography.BodyBold, color = colors.ink)
+                                        Text(
+                                            "Basic ${com.hospitalpayroll.paystrip.domain.money.MoneyFormatter.formatInr(b)} + Allow ${com.hospitalpayroll.paystrip.domain.money.MoneyFormatter.formatInr(a)}",
+                                            style = PayStripTypography.Caption,
+                                            color = colors.primary
+                                        )
+                                    }
+                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit rule", tint = colors.muted, modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
                     }
                 }
             }
             Spacer(Modifier.height(64.dp))
+            }
+            FloatingFeedbackBanner(
+                banner = banner,
+                onDismiss = { banner = null },
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
         }
     }
 
@@ -241,13 +320,15 @@ fun DepartmentsScreen(
                 }
                 PayStripTextField("Department name *", deptName, { deptName = it; err = null }, placeholder = "Radiology")
                 PayStripTextField("Description", deptDesc, { deptDesc = it }, placeholder = "Diagnostic imaging & CT")
+                PayStripTextField("Default basic salary (₹)", deptDefaultBasic, { deptDefaultBasic = it.filter { ch -> ch.isDigit() }; err = null }, placeholder = "28000", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                PayStripTextField("Default allowances (₹)", deptDefaultAllowances, { deptDefaultAllowances = it.filter { ch -> ch.isDigit() }; err = null }, placeholder = "8000", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Department active", style = PayStripTypography.BodyBold, color = colors.ink)
                     Switch(checked = deptActive, onCheckedChange = { deptActive = it })
                 }
                 if (err != null) StatusNoteBanner(err!!, TagTone.BLOCKED)
                 TactileButton("Save department", onClick = {
-                    viewModel.saveDepartment(editingDept?.id, deptCode, deptName, deptDesc, deptActive) { res ->
+                    viewModel.saveDepartment(editingDept?.id, deptCode, deptName, deptDesc, deptActive, deptDefaultBasic, deptDefaultAllowances) { res ->
                         when (res) {
                             is ActionResult.Success -> { showDeptSheet = false; banner = res.message to TagTone.READY }
                             is ActionResult.Failure -> err = res.message
@@ -292,13 +373,15 @@ fun DepartmentsScreen(
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(if (editingCat != null) "Edit category" else "Add employment category", style = PayStripTypography.PageTitle, color = colors.ink)
                 PayStripTextField("Category name *", catName, { catName = it; err = null }, placeholder = "Visiting Consultant")
+                PayStripTextField("Default basic salary (₹)", catDefaultBasic, { catDefaultBasic = it.filter { ch -> ch.isDigit() }; err = null }, placeholder = "32000", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                PayStripTextField("Default allowances (₹)", catDefaultAllowances, { catDefaultAllowances = it.filter { ch -> ch.isDigit() }; err = null }, placeholder = "10000", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Active", style = PayStripTypography.BodyBold, color = colors.ink)
                     Switch(checked = catActive, onCheckedChange = { catActive = it })
                 }
                 if (err != null) StatusNoteBanner(err!!, TagTone.BLOCKED)
                 TactileButton("Save category", onClick = {
-                    viewModel.saveCategory(editingCat?.id, catName, catActive) { res ->
+                    viewModel.saveCategory(editingCat?.id, catName, catActive, catDefaultBasic, catDefaultAllowances) { res ->
                         when (res) {
                             is ActionResult.Success -> { showCatSheet = false; banner = res.message to TagTone.READY }
                             is ActionResult.Failure -> err = res.message
@@ -306,6 +389,28 @@ fun DepartmentsScreen(
                     }
                 })
                 TactileButton("Cancel", style = TactileButtonStyle.SECONDARY, onClick = { showCatSheet = false })
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
+
+    if (showDeptCatSheet) {
+        var err by remember { mutableStateOf<String?>(null) }
+        ModalBottomSheet(onDismissRequest = { showDeptCatSheet = false }, containerColor = colors.card) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Edit $dcDeptCode × $dcCatName", style = PayStripTypography.PageTitle, color = colors.ink)
+                PayStripTextField("Default basic salary (₹) *", dcBasic, { dcBasic = it.filter { ch -> ch.isDigit() }; err = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                PayStripTextField("Default allowances (₹) *", dcAllow, { dcAllow = it.filter { ch -> ch.isDigit() }; err = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                if (err != null) StatusNoteBanner(err!!, TagTone.BLOCKED)
+                TactileButton("Save salary rule", onClick = {
+                    viewModel.saveDepartmentCategorySalary(dcDeptCode, dcCatName, dcBasic, dcAllow) { res ->
+                        when (res) {
+                            is ActionResult.Success -> { showDeptCatSheet = false; banner = res.message to TagTone.READY }
+                            is ActionResult.Failure -> err = res.message
+                        }
+                    }
+                })
+                TactileButton("Cancel", style = TactileButtonStyle.SECONDARY, onClick = { showDeptCatSheet = false })
                 Spacer(Modifier.height(8.dp))
             }
         }
@@ -327,7 +432,7 @@ fun NoticeComposerScreen(
     var title by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
     val audiences = remember(snapshot.departments) {
-        listOf("All employees", "Operators & Approvers", "Approvers") + snapshot.departments.map { it.name }
+        listOf("All employees", "Operators") + snapshot.departments.map { it.name }
     }
     var audIdx by remember { mutableIntStateOf(0) }
     var priorityIdx by remember { mutableIntStateOf(1) }
@@ -906,7 +1011,10 @@ fun CalculationAuditScreen(
                 KeyValueRow(appStr(R.string.policy_version), snapshot.rules.version, showTopDivider = false)
                 KeyValueRow(appStr(R.string.net_pay_rounding), snapshot.rules.roundingMode.localizedLabel())
                 KeyValueRow(appStr(R.string.ot_rate_label), MoneyFormatter.formatInr(snapshot.rules.overtimeHourlyRate))
-                KeyValueRow(appStr(R.string.unpaid_leave_rate_label), MoneyFormatter.formatInr(snapshot.rules.unpaidLeaveDailyRate))
+                KeyValueRow(
+                    localizedText("Unpaid leave rate", "બિન-ચૂકવેલ રજા દર"),
+                    localizedText("(Basic + Allowances) ÷ Days", "(બેઝિક + ભથ્થા) ÷ દિવસો")
+                )
                 KeyValueRow(localizedText("Negative net floor", "નકારાત્મક પગાર મર્યાદા"), "₹0")
             }
 

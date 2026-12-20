@@ -32,372 +32,11 @@ import com.hospitalpayroll.paystrip.ui.theme.appStr
 import java.math.BigDecimal
 
 /**
- * Screen 03 (Phase 2 Upgraded): Approve payroll — All 48+ run employees with
- * tabs, search, department filters, sort, reviewed tracking, and SoD gate.
+ * Operator Per-Employee Payroll Detail Screen (breakdown, variance vs previous month, and flagging)
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ApprovePayrollScreen(
-    snapshot: PayrollAppSnapshot,
-    viewModel: MainViewModel,
-    onOpenNotices: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenExceptions: () -> Unit,
-    onOpenFinalize: () -> Unit,
-    onOpenEmployeeDetail: (String) -> Unit,
-    onOpenArrears: () -> Unit = {}
-) {
-    val colors = LocalPayStripColors.current
-    val summary = snapshot.activeSummary
-    val run = snapshot.activeRun
-    val includePaise = snapshot.rules.roundingMode == RoundingModeSetting.EXACT_PAISE
-    val currentUser = snapshot.currentUser
-
-    var statusTab by remember { mutableIntStateOf(0) } // 0 All, 1 To review, 2 Reviewed, 3 Pending, 4 Blocked
-    var searchQuery by remember { mutableStateOf("") }
-    var deptFilter by remember { mutableStateOf<String?>(null) }
-    var sortIdx by remember { mutableIntStateOf(0) } // 0 Flagged first, 1 Name, 2 Net desc
-    var periodMenuOpen by remember { mutableStateOf(false) }
-
-    var showApproveConfirm by remember { mutableStateOf(false) }
-    var showSendBackSheet by remember { mutableStateOf(false) }
-    var sendBackReason by remember { mutableStateOf("") }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-
-    val reviewedIds = run.reviewedEmployeeIds
-    val customFlags = run.flaggedEmployees
-
-    val isContributorSodConflict = remember(run, currentUser, snapshot.rules) {
-        currentUser != null && !snapshot.rules.preparerMayApprove &&
-            (currentUser.userId == run.preparedById || currentUser.userId in run.contributorIds)
-    }
-
-    val excludedCount = summary.pendingCount + summary.blockedCount
-    val statusTone = when (run.state) {
-        PayrollRunState.APPROVED, PayrollRunState.FINALIZED_LOCKED -> TagTone.READY
-        PayrollRunState.RETURNED_FOR_CORRECTION -> TagTone.BLOCKED
-        else -> TagTone.PENDING
-    }
-
-    val deptNames = remember(summary) {
-        listOf("All") + summary.employeeResults.map { it.employee.displayDepartmentName }.distinct().sorted()
-    }
-
-    val filteredEmployees = remember(summary, statusTab, searchQuery, deptFilter, sortIdx, reviewedIds, customFlags) {
-        val q = searchQuery.trim().lowercase()
-        val list = summary.employeeResults.filter { res ->
-            val emp = res.employee
-            val isReviewed = emp.employeeId in reviewedIds
-            val tabMatch = when (statusTab) {
-                1 -> res.readiness == EmployeeReadiness.READY && !isReviewed
-                2 -> isReviewed
-                3 -> res.readiness == EmployeeReadiness.PENDING
-                4 -> res.readiness == EmployeeReadiness.BLOCKED
-                else -> true
-            }
-            val deptMatch = deptFilter == null || emp.displayDepartmentName.equals(deptFilter, ignoreCase = true)
-            val searchMatch = q.isEmpty() ||
-                emp.fullName.lowercase().contains(q) ||
-                emp.employeeId.lowercase().contains(q) ||
-                emp.displayDepartmentName.lowercase().contains(q)
-            tabMatch && deptMatch && searchMatch
-        }
-        when (sortIdx) {
-            1 -> list.sortedBy { it.employee.fullName }
-            2 -> list.sortedByDescending { it.netPayable }
-            else -> list.sortedWith(
-                compareByDescending<EmployeeCalculationResult> {
-                    it.approvalFlags.isNotEmpty() || it.employee.employeeId in customFlags
-                }.thenByDescending { it.readiness != EmployeeReadiness.READY }
-                    .thenBy { it.employee.employeeId }
-            )
-        }
-    }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        HospitalTopBar(
-            title = appStr(R.string.review_run),
-            unreadNoticeCount = snapshot.noticesForCurrentUser().count { !it.isRead },
-            showBack = false,
-            onNoticesClick = onOpenNotices,
-            onSettingsClick = onOpenSettings,
-            trailingAction = {
-                Box {
-                    IconButton(onClick = { periodMenuOpen = true }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Rounded.CalendarMonth, contentDescription = "Switch pay period", tint = Color.White)
-                    }
-                    DropdownMenu(
-                        expanded = periodMenuOpen,
-                        onDismissRequest = { periodMenuOpen = false }
-                    ) {
-                        snapshot.periods.forEach { p ->
-                            DropdownMenuItem(
-                                text = { Text(p.label) },
-                                onClick = {
-                                    periodMenuOpen = false
-                                    viewModel.selectPeriod(p.periodId)
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        )
-
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            ClipboardChartCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(summary.period.label, style = PayStripTypography.Caption, color = colors.muted)
-                    HospitalTag(run.state.localizedLabel(), statusTone)
-                }
-                Text(MoneyFormatter.formatInr(summary.netPayableTotal, includePaise), style = PayStripTypography.AmountHero, color = colors.ink)
-                Text(
-                    "${summary.includedCount} ${localizedText("included", "સામેલ")} • ${summary.pendingCount} ${appStr(R.string.status_pending)} • ${summary.blockedCount} ${appStr(R.string.status_blocked)} • ${reviewedIds.size}/${summary.totalStaffCount} ${localizedText("reviewed", "સમીક્ષિત")}",
-                    style = PayStripTypography.Caption,
-                    color = colors.muted
-                )
-            }
-
-            if (isContributorSodConflict && run.state == PayrollRunState.REVIEW_REQUIRED) {
-                StatusNoteBanner(
-                    localizedText(
-                        "Separation of duties: you prepared or edited this run (${run.preparedByName}), so another independent approver must approve it.",
-                        "જવાબદારીઓનું વિભાજન: તમે આ રન તૈયાર/સંપાદિત કર્યો છે (${run.preparedByName}), તેથી અન્ય સ્વતંત્ર મંજૂરકર્તાએ મંજૂર કરવું આવશ્યક છે."
-                    ),
-                    TagTone.BLOCKED
-                )
-            }
-
-            SectionBox {
-                KeyValueRow(appStr(R.string.gross_earnings), MoneyFormatter.formatInr(summary.grossEarningsTotal, includePaise), showTopDivider = false)
-                KeyValueRow(appStr(R.string.total_deductions), MoneyFormatter.formatInr(summary.totalDeductions, includePaise))
-                KeyValueRow(appStr(R.string.prepared_by), summary.preparedBy)
-            }
-
-            CrossSectionHeader(appStr(R.string.all_run_employees_fmt, summary.totalStaffCount))
-
-            PayStripTextField(
-                label = "Search staff",
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = "Name, ID (HSP-1002), or department",
-                leadingIcon = Icons.Rounded.Search
-            )
-
-            FilterTabRow(
-                titles = listOf(
-                    "All (${summary.totalStaffCount})",
-                    "To review",
-                    "Reviewed (${reviewedIds.size})",
-                    "Pending (${summary.pendingCount})",
-                    "Blocked (${summary.blockedCount})"
-                ),
-                selectedIndex = statusTab,
-                onSelect = { statusTab = it }
-            )
-
-            // Department & Sort filter chips
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                deptNames.forEach { dName ->
-                    val selected = (deptFilter == null && dName == "All") || deptFilter == dName
-                    FilterChip(
-                        selected = selected,
-                        onClick = { deptFilter = if (dName == "All") null else dName },
-                        label = { Text(dName) }
-                    )
-                }
-            }
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Flagged first", "Name A-Z", "Net ↓").forEachIndexed { idx, s ->
-                    FilterChip(
-                        selected = sortIdx == idx,
-                        onClick = { sortIdx = idx },
-                        label = { Text(s) }
-                    )
-                }
-            }
-
-            if (filteredEmployees.isEmpty()) {
-                StatusNoteBanner("No employees match the selected review filters.", TagTone.PENDING)
-            } else {
-                SectionBox {
-                    filteredEmployees.forEachIndexed { idx, res ->
-                        if (idx > 0) HorizontalDivider(color = colors.line)
-                        val emp = res.employee
-                        val isReviewed = emp.employeeId in reviewedIds
-                        val flagNote = customFlags[emp.employeeId] ?: res.approvalFlags.firstOrNull()
-                        val tone = when (res.readiness) {
-                            EmployeeReadiness.READY -> TagTone.READY
-                            EmployeeReadiness.PENDING -> TagTone.PENDING
-                            EmployeeReadiness.BLOCKED -> TagTone.BLOCKED
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(role = Role.Button) { onOpenEmployeeDetail(emp.employeeId) }
-                                .padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            StaffAvatarCanvas(
-                                avatar = emp.avatar,
-                                size = 44.dp,
-                                readinessBorder = res.readiness,
-                                photoPath = emp.photoPath
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                                        emp.fullName,
-                                        style = PayStripTypography.BodyBold,
-                                        color = colors.ink,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (isReviewed) {
-                                        Icon(Icons.Rounded.Verified, contentDescription = "Reviewed", tint = colors.green, modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                                Text(
-                                    "${emp.employeeId} • ${emp.displayDepartmentName}",
-                                    style = PayStripTypography.Caption,
-                                    color = colors.muted
-                                )
-                                if (!flagNote.isNullOrBlank()) {
-                                    Text(
-                                        "Flag: $flagNote",
-                                        style = PayStripTypography.Caption,
-                                        color = if (emp.employeeId in customFlags) colors.red else colors.amber,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(MoneyFormatter.formatInr(res.netPayable, includePaise), style = PayStripTypography.BodyBold, color = colors.ink)
-                                HospitalTag(res.readiness.displayName, tone)
-                            }
-                        }
-                    }
-                }
-            }
-
-            val pendingArrearsCount = remember(snapshot.arrears) {
-                snapshot.arrears.count { it.status == EmployeeReadiness.PENDING }
-            }
-            if (pendingArrearsCount > 0) {
-                TactileButton(
-                    text = "Approve $pendingArrearsCount pending arrears adjustment(s)",
-                    style = TactileButtonStyle.SECONDARY,
-                    leadingIcon = Icons.Rounded.Update,
-                    onClick = onOpenArrears
-                )
-            }
-
-            if (excludedCount > 0) {
-                TactileButton("Review $excludedCount unresolved exceptions", style = TactileButtonStyle.SECONDARY, onClick = onOpenExceptions)
-            }
-
-            if (errorMsg != null) {
-                StatusNoteBanner(errorMsg!!, TagTone.BLOCKED)
-            }
-
-            if (run.state == PayrollRunState.APPROVED || run.state == PayrollRunState.FINALIZED_LOCKED) {
-                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    RubberStampBadge(if (run.state == PayrollRunState.FINALIZED_LOCKED) appStr(R.string.run_locked) else appStr(R.string.run_approved))
-                    Text("${appStr(R.string.approved_by)}: ${run.approvedByName ?: appStr(R.string.role_approver)}.", style = PayStripTypography.Body, color = colors.ink)
-                    TactileButton(appStr(R.string.go_to_finalization), leadingIcon = Icons.Rounded.Lock, onClick = onOpenFinalize)
-                }
-            } else if (run.state == PayrollRunState.RETURNED_FOR_CORRECTION) {
-                StatusNoteBanner("${localizedText("Sent back to", "પરત મોકલેલ")} ${run.preparedByName}: ${run.returnReason.orEmpty()}", TagTone.PENDING)
-            }
-        }
-
-        if (run.state != PayrollRunState.APPROVED && run.state != PayrollRunState.FINALIZED_LOCKED) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                TactileButton(appStr(R.string.send_back), style = TactileButtonStyle.SECONDARY, modifier = Modifier.weight(1f), onClick = {
-                    errorMsg = null
-                    showSendBackSheet = true
-                })
-                TactileButton(
-                    text = appStr(R.string.approve_payroll),
-                    leadingIcon = Icons.Rounded.VerifiedUser,
-                    enabled = !isContributorSodConflict,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        errorMsg = null
-                        showApproveConfirm = true
-                    }
-                )
-            }
-        }
-    }
-
-    if (showApproveConfirm) {
-        AppLockConfirmSheet(
-            title = appStr(R.string.confirm_payroll_approval),
-            subtitle = "Approve ${MoneyFormatter.formatInr(summary.netPayableTotal, includePaise)} for ${summary.includedCount} staff (${reviewedIds.size}/${summary.totalStaffCount} reviewed)?",
-            confirmButtonText = appStr(R.string.approve_payroll),
-            appLockEnabled = snapshot.preferences.appLockEnabled,
-            onVerifyPassword = { pw, cb -> viewModel.verifyPasswordForAppLock(pw, cb) },
-            onConfirm = {
-                showApproveConfirm = false
-                viewModel.approveRun { res ->
-                    if (res is ActionResult.Failure) errorMsg = res.message
-                }
-            },
-            onDismiss = { showApproveConfirm = false }
-        )
-    }
-
-    if (showSendBackSheet) {
-        var sheetError by remember { mutableStateOf<String?>(null) }
-        ModalBottomSheet(onDismissRequest = { showSendBackSheet = false }, containerColor = colors.card) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(appStr(R.string.send_back), style = PayStripTypography.PageTitle, color = colors.ink)
-                PayStripTextField(appStr(R.string.reason_required), sendBackReason, { sendBackReason = it; sheetError = null }, singleLine = false)
-                if (sheetError != null) StatusNoteBanner(sheetError!!, TagTone.BLOCKED)
-                TactileButton(appStr(R.string.send_back_to_operator), onClick = {
-                    viewModel.sendBackRun(sendBackReason) { res ->
-                        when (res) {
-                            is ActionResult.Success -> showSendBackSheet = false
-                            is ActionResult.Failure -> sheetError = res.message
-                        }
-                    }
-                })
-                TactileButton(appStr(R.string.cancel), style = TactileButtonStyle.SECONDARY, onClick = { showSendBackSheet = false })
-                Spacer(Modifier.height(8.dp))
-            }
-        }
-    }
-}
-
-/**
- * Phase 2 Approver Per-Employee Detail Screen (Read-Only breakdown, comparison vs prev month, Flag & Mark Reviewed)
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ApproverEmployeeDetailScreen(
+fun OperatorPayrollDetailScreen(
     employeeId: String,
     snapshot: PayrollAppSnapshot,
     viewModel: MainViewModel,
@@ -416,7 +55,6 @@ fun ApproverEmployeeDetailScreen(
     val emp = calc.employee
     val novSlip = snapshot.novemberPayslips.firstOrNull { it.employeeId == emp.employeeId }
     val netDelta = novSlip?.let { calc.netPayable.subtract(it.netPayable) }
-    val isReviewed = emp.employeeId in run.reviewedEmployeeIds
     val existingFlag = run.flaggedEmployees[emp.employeeId]
 
     val attDays = snapshot.attendanceDays.filter { it.employeeId == emp.employeeId && it.periodId == snapshot.activePeriod.periodId }
@@ -431,7 +69,7 @@ fun ApproverEmployeeDetailScreen(
         containerColor = colors.background,
         topBar = {
             HospitalTopBar(
-                title = appStr(R.string.employee_review),
+                title = localizedText("Employee pay breakdown", "કર્મચારી પગાર વિગત"),
                 unreadNoticeCount = snapshot.noticesForCurrentUser().count { !it.isRead },
                 showBack = true,
                 onBack = onBack,
@@ -440,33 +78,17 @@ fun ApproverEmployeeDetailScreen(
             )
         },
         bottomBar = {
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp)
-                    .navigationBarsPadding(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .navigationBarsPadding()
             ) {
                 TactileButton(
-                    text = if (existingFlag != null) "Edit / clear flag" else "Flag",
-                    style = TactileButtonStyle.DANGER,
+                    text = if (existingFlag != null) "Edit / clear flag" else "Flag for follow-up",
+                    style = if (existingFlag != null) TactileButtonStyle.SECONDARY else TactileButtonStyle.DANGER,
                     leadingIcon = Icons.Rounded.Flag,
-                    modifier = Modifier.weight(1f),
                     onClick = { showFlagSheet = true }
-                )
-                TactileButton(
-                    text = if (isReviewed) "Reviewed ✓" else "Mark reviewed",
-                    style = if (isReviewed) TactileButtonStyle.SECONDARY else TactileButtonStyle.PRIMARY,
-                    leadingIcon = Icons.Rounded.Verified,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        viewModel.markEmployeeReviewed(emp.employeeId, !isReviewed) { res ->
-                            banner = when (res) {
-                                is ActionResult.Success -> res.message to TagTone.READY
-                                is ActionResult.Failure -> res.message to TagTone.BLOCKED
-                            }
-                        }
-                    }
                 )
             }
         }
@@ -487,30 +109,22 @@ fun ApproverEmployeeDetailScreen(
                         Text(emp.fullName, style = PayStripTypography.PageTitle, color = colors.ink)
                         Text("${emp.employeeId} • ${emp.designation} • ${emp.displayDepartmentName}", style = PayStripTypography.Caption, color = colors.muted)
                         Spacer(Modifier.height(4.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            HospitalTag(
-                                calc.readiness.displayName,
-                                when (calc.readiness) {
-                                    EmployeeReadiness.READY -> TagTone.READY
-                                    EmployeeReadiness.PENDING -> TagTone.PENDING
-                                    EmployeeReadiness.BLOCKED -> TagTone.BLOCKED
-                                }
-                            )
-                            if (isReviewed) HospitalTag("Reviewed", TagTone.READY)
-                        }
+                        HospitalTag(
+                            calc.readiness.displayName,
+                            when (calc.readiness) {
+                                EmployeeReadiness.READY -> TagTone.READY
+                                EmployeeReadiness.PENDING -> TagTone.PENDING
+                                EmployeeReadiness.BLOCKED -> TagTone.BLOCKED
+                            }
+                        )
                     }
                 }
             }
 
-            StatusNoteBanner(
-                "Read-only approver view: Approvers review, flag, or approve figures. Edits require Operator permission.",
-                TagTone.PENDING
-            )
-
             if (banner != null) StatusNoteBanner(banner!!.first, banner!!.second)
 
             if (existingFlag != null) {
-                StatusNoteBanner("Approver flag: $existingFlag", TagTone.BLOCKED)
+                StatusNoteBanner("Payroll flag: $existingFlag", TagTone.BLOCKED)
             }
             if (calc.approvalFlags.isNotEmpty()) {
                 StatusNoteBanner("System flags: ${calc.approvalFlags.joinToString("; ")}", TagTone.PENDING)
@@ -628,18 +242,18 @@ fun FinalizeAndLockScreen(
             }
         }
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
             SectionBox {
                 KeyValueRow(appStr(R.string.audit_period), summary.period.label, showTopDivider = false)
                 KeyValueRow(appStr(R.string.employees_included), "${summary.includedCount} / ${summary.totalStaffCount}")
-                KeyValueRow(appStr(R.string.approved_by), run.approvedByName ?: appStr(R.string.status_pending))
+                KeyValueRow(localizedText("Prepared / locked by", "તૈયાર / લોક કરનાર"), run.finalizedByName ?: run.preparedByName)
                 KeyValueRow(appStr(R.string.net_payable), MoneyFormatter.formatInr(summary.netPayableTotal, includePaise))
                 KeyValueRow(appStr(R.string.unresolved), "${summary.pendingCount} ${appStr(R.string.status_pending)}, ${summary.blockedCount} ${appStr(R.string.status_blocked)}")
             }
@@ -670,6 +284,12 @@ fun FinalizeAndLockScreen(
                     TactileButton(appStr(R.string.view_reports), style = TactileButtonStyle.SECONDARY, onClick = onOpenReports)
                 }
             }
+            }
+            FloatingFeedbackBanner(
+                banner = errorMsg?.let { it to TagTone.BLOCKED },
+                onDismiss = { errorMsg = null },
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
         }
     }
 
@@ -733,14 +353,14 @@ fun ArrearsScreen(
             }
         }
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
             Text("Corrections are added to a later run. Finalized payslips are never rewritten.", style = PayStripTypography.Body, color = colors.ink)
             SectionBox {
                 snapshot.arrears.forEachIndexed { idx, adj ->
@@ -765,7 +385,13 @@ fun ArrearsScreen(
                     }
                 }
             }
-            if (banner != null) StatusNoteBanner(banner!!.first, banner!!.second)
+            Spacer(Modifier.height(24.dp))
+            }
+            FloatingFeedbackBanner(
+                banner = banner,
+                onDismiss = { banner = null },
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
         }
     }
 
@@ -859,19 +485,38 @@ fun PaymentsScreen(
 ) {
     val colors = LocalPayStripColors.current
     val includePaise = snapshot.rules.roundingMode == RoundingModeSetting.EXACT_PAISE
-    var activeTab by remember { mutableIntStateOf(0) }
+    val availablePeriods = remember(snapshot.periods, snapshot.allPayslips) {
+        snapshot.periods.sortedByDescending { it.periodId }
+    }
+    var selectedPeriodId by remember(snapshot.activePeriod.periodId) {
+        mutableStateOf(
+            snapshot.allPayslips.firstOrNull { it.periodId == snapshot.activePeriod.periodId }?.periodId
+                ?: availablePeriods.firstOrNull()?.periodId
+                ?: "2026-12"
+        )
+    }
+    val selectedPeriod = availablePeriods.firstOrNull { it.periodId == selectedPeriodId } ?: snapshot.activePeriod
     var selectedSlip by remember { mutableStateOf<PayslipRecord?>(null) }
-    var showMarkPaidSheet by remember { mutableStateOf(false) }
-    var batchRef by remember { mutableStateOf("NEFT-2026-1231") }
+    var showBatchRefSheet by remember { mutableStateOf(false) }
+    var showSecurityLockSheet by remember { mutableStateOf(false) }
+    var batchRef by remember(selectedPeriodId) {
+        mutableStateOf("NEFT-${selectedPeriodId.replace("-", "")}")
+    }
     var banner by remember { mutableStateOf<Pair<String, TagTone>?>(null) }
 
-    val novTotal = remember(snapshot.novemberPayslips) {
-        snapshot.novemberPayslips.fold(MoneyFormatter.ZERO) { acc, p -> acc.add(p.netPayable) }
+    val periodSlips = remember(snapshot.allPayslips, selectedPeriodId) {
+        snapshot.allPayslips.filter { it.periodId == selectedPeriodId }
     }
-    val decLockedSlips = remember(snapshot.allPayslips) {
-        snapshot.allPayslips.filter { it.periodId == "2026-12" }
+    val periodTotal = remember(periodSlips) {
+        periodSlips.fold(MoneyFormatter.ZERO) { acc, p -> acc.add(p.netPayable) }
     }
-    val decNotPaidYet = decLockedSlips.any { it.paymentStatus != PayslipPaymentStatus.PAID }
+    val unpaidSlips = remember(periodSlips) {
+        periodSlips.filter { it.paymentStatus != PayslipPaymentStatus.PAID }
+    }
+    val hasPendingPayments = unpaidSlips.isNotEmpty()
+    val canRecordPayments = snapshot.currentUser?.let {
+        com.hospitalpayroll.paystrip.domain.policy.RolePermissionPolicy.hasPermission(it, Permission.RECORD_PAYMENTS)
+    } == true
     val avatarById = remember(snapshot.employees) { snapshot.employees.associateBy { it.employeeId } }
 
     Scaffold(
@@ -887,47 +532,75 @@ fun PaymentsScreen(
             )
         },
         bottomBar = {
-            if (activeTab == 1 && decLockedSlips.isNotEmpty() && decNotPaidYet) {
+            if (canRecordPayments && periodSlips.isNotEmpty() && hasPendingPayments) {
                 Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp).navigationBarsPadding()) {
-                    TactileButton(appStr(R.string.record_payment_batch), leadingIcon = Icons.Rounded.Payments, onClick = { showMarkPaidSheet = true })
+                    TactileButton(
+                        text = "${appStr(R.string.record_payment_batch)} (${unpaidSlips.size})",
+                        leadingIcon = Icons.Rounded.Payments,
+                        onClick = { showBatchRefSheet = true }
+                    )
                 }
             }
         }
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            FilterTabRow(listOf("November", "December"), activeTab) { activeTab = it }
-
-            if (activeTab == 0) {
-                Text(
-                    "${MoneyFormatter.formatInr(novTotal, includePaise)} to ${snapshot.novemberPayslips.size} staff, marked paid on 30 November.",
-                    style = PayStripTypography.Body,
-                    color = colors.ink
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+            if (availablePeriods.isNotEmpty()) {
+                PayStripDropdownField(
+                    label = localizedText("Pay period", "પગાર સમયગાળો"),
+                    selectedText = selectedPeriod.label,
+                    options = availablePeriods.map { it.label },
+                    onSelect = { idx ->
+                        selectedPeriodId = availablePeriods[idx].periodId
+                        banner = null
+                    }
                 )
-            } else {
-                if (decLockedSlips.isEmpty()) {
-                    StatusNoteBanner("December is not finalized, so nothing is due yet.", TagTone.PENDING)
-                } else if (decNotPaidYet) {
-                    StatusNoteBanner("December is finalized (${decLockedSlips.size} staff). Recorded status: Not paid.", TagTone.PENDING)
-                } else {
-                    StatusNoteBanner("December (${decLockedSlips.size} staff) recorded as Paid.", TagTone.READY)
-                }
             }
 
-            if (banner != null) StatusNoteBanner(banner!!.first, banner!!.second)
+            if (periodSlips.isEmpty()) {
+                StatusNoteBanner(
+                    localizedText(
+                        "${selectedPeriod.label} is not finalized & locked yet, so no payslips are due.",
+                        "${selectedPeriod.label} હજી ફાઇનલ અને લોક થયેલ નથી."
+                    ),
+                    TagTone.PENDING
+                )
+            } else if (hasPendingPayments) {
+                StatusNoteBanner(
+                    localizedText(
+                        "${selectedPeriod.label} finalized (${MoneyFormatter.formatInr(periodTotal, includePaise)} across ${periodSlips.size} staff). ${unpaidSlips.size} Not paid yet.",
+                        "${selectedPeriod.label} ફાઇનલ (${MoneyFormatter.formatInr(periodTotal, includePaise)}). ${unpaidSlips.size} ચૂકવવાના બાકી."
+                    ),
+                    TagTone.PENDING
+                )
+            } else {
+                StatusNoteBanner(
+                    localizedText(
+                        "${selectedPeriod.label} (${MoneyFormatter.formatInr(periodTotal, includePaise)} to ${periodSlips.size} staff) is PAID and permanently locked.",
+                        "${selectedPeriod.label} (${MoneyFormatter.formatInr(periodTotal, includePaise)}) ચૂકવેલ અને કાયમી લોક છે."
+                    ),
+                    TagTone.READY
+                )
+            }
 
-            Text("This records payment status. It does not move money.", style = PayStripTypography.Caption, color = colors.muted)
+            Text(
+                localizedText(
+                    "Admin & Operator authorized • Once marked Paid with security confirmation, payment status cannot be reverted or edited.",
+                    "એડમિન અને ઓપરેટર અધિકૃત • સુરક્ષા પુષ્ટિ પછી 'ચૂકવેલ' સ્થિતિ બદલી શકાતી નથી."
+                ),
+                style = PayStripTypography.Caption,
+                color = colors.muted
+            )
 
-            val listToShow = if (activeTab == 0) snapshot.novemberPayslips else decLockedSlips
-            if (listToShow.isNotEmpty()) {
+            if (periodSlips.isNotEmpty()) {
                 SectionBox {
-                    listToShow.forEachIndexed { idx, slip ->
+                    periodSlips.forEachIndexed { idx, slip ->
                         if (idx > 0) HorizontalDivider(color = colors.line)
                         val emp = avatarById[slip.employeeId]
                         val av = emp?.avatar ?: snapshot.employees.firstOrNull()?.avatar ?: com.hospitalpayroll.paystrip.domain.seed.CityCareSeedData.employees.first().avatar
@@ -952,31 +625,69 @@ fun PaymentsScreen(
                     }
                 }
             }
+            Spacer(Modifier.height(24.dp))
+            }
+            FloatingFeedbackBanner(
+                banner = banner,
+                onDismiss = { banner = null },
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
         }
     }
 
-    if (showMarkPaidSheet) {
-        ModalBottomSheet(onDismissRequest = { showMarkPaidSheet = false }, containerColor = colors.card) {
+    if (showBatchRefSheet) {
+        ModalBottomSheet(onDismissRequest = { showBatchRefSheet = false }, containerColor = colors.card) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Record payment batch", style = PayStripTypography.PageTitle, color = colors.ink)
-                Text("Enter the bank transfer reference for December 2026 (${decLockedSlips.size} staff).", style = PayStripTypography.Body, color = colors.muted)
+                Text(localizedText("Record payment batch", "ચુકવણી બેચ નોંધો"), style = PayStripTypography.PageTitle, color = colors.ink)
+                Text(
+                    localizedText(
+                        "Enter the bank transfer / UTR reference for ${selectedPeriod.label} (${unpaidSlips.size} staff). Security confirmation required.",
+                        "${selectedPeriod.label} (${unpaidSlips.size} સ્ટાફ) માટે બેંક સંદર્ભ દાખલ કરો. સુરક્ષા પુષ્ટિ જરૂરી છે."
+                    ),
+                    style = PayStripTypography.Body,
+                    color = colors.muted
+                )
                 PayStripTextField("Payment batch reference *", batchRef, { batchRef = it })
-                TactileButton("Mark ${decLockedSlips.size} payslips as Paid", enabled = batchRef.isNotBlank(), onClick = {
-                    viewModel.markPeriodPaid("2026-12", batchRef) { res ->
-                        showMarkPaidSheet = false
-                        banner = when (res) {
-                            is ActionResult.Success -> res.message to TagTone.READY
-                            is ActionResult.Failure -> res.message to TagTone.BLOCKED
-                        }
+                TactileButton(
+                    text = localizedText("Continue to security lock (${unpaidSlips.size})", "સુરક્ષા લોક માટે આગળ વધો (${unpaidSlips.size})"),
+                    enabled = batchRef.isNotBlank(),
+                    leadingIcon = Icons.Rounded.VerifiedUser,
+                    onClick = {
+                        showBatchRefSheet = false
+                        showSecurityLockSheet = true
                     }
-                })
-                TactileButton("Cancel", style = TactileButtonStyle.SECONDARY, onClick = { showMarkPaidSheet = false })
+                )
+                TactileButton(appStr(R.string.cancel), style = TactileButtonStyle.SECONDARY, onClick = { showBatchRefSheet = false })
                 Spacer(Modifier.height(8.dp))
             }
         }
+    }
+
+    if (showSecurityLockSheet) {
+        AppLockConfirmSheet(
+            title = localizedText("Lock payments as Paid?", "ચુકવણી 'ચૂકવેલ' તરીકે લોક કરવી?"),
+            subtitle = localizedText(
+                "Marks ${unpaidSlips.size} payslips in ${selectedPeriod.label} as PAID ($batchRef). This action is permanent and cannot be reverted.",
+                "${selectedPeriod.label} ની ${unpaidSlips.size} પેસ્લિપ કાયમી PAID તરીકે લોક થશે ($batchRef)."
+            ),
+            confirmButtonText = localizedText("Confirm & Lock Paid", "પુષ્ટિ કરો અને PAID લોક કરો"),
+            appLockEnabled = snapshot.preferences.appLockEnabled,
+            isDanger = false,
+            onVerifyPassword = { pw, cb -> viewModel.verifyPasswordForAppLock(pw, cb) },
+            onConfirm = {
+                showSecurityLockSheet = false
+                viewModel.markPeriodPaid(selectedPeriodId, batchRef) { res ->
+                    banner = when (res) {
+                        is ActionResult.Success -> res.message to TagTone.READY
+                        is ActionResult.Failure -> res.message to TagTone.BLOCKED
+                    }
+                }
+            },
+            onDismiss = { showSecurityLockSheet = false }
+        )
     }
 
     if (selectedSlip != null) {
@@ -991,7 +702,14 @@ fun PaymentsScreen(
                     KeyValueRow("Period", slip.periodLabel, showTopDivider = false)
                     KeyValueRow("Net payable", MoneyFormatter.formatInr(slip.netPayable, includePaise))
                     KeyValueRow("Status", slip.paymentStatus.displayName)
+                    if (slip.paidDateLabel != null) KeyValueRow("Paid date", slip.paidDateLabel!!)
                     KeyValueRow("Reference", slip.paymentReference ?: slip.auditRef, useMonospaceValue = true)
+                }
+                if (slip.paymentStatus == PayslipPaymentStatus.PAID) {
+                    StatusNoteBanner(
+                        localizedText("Locked as PAID — read-only financial record.", "PAID તરીકે લોક છે — ફેરફાર શક્ય નથી."),
+                        TagTone.READY
+                    )
                 }
                 TactileButton("Close", style = TactileButtonStyle.SECONDARY, onClick = { selectedSlip = null })
                 Spacer(Modifier.height(8.dp))

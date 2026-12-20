@@ -10,109 +10,32 @@ sealed interface TransitionOutcome {
 }
 
 /**
- * Formal payroll run lifecycle state machine enforcing preconditions,
- * online requirement for approvals/finalization, separation of duties
- * (including multi-role guards), and period-level locking.
+ * Streamlined payroll run lifecycle state machine enforcing preconditions,
+ * online requirement for finalization, readiness checks, and period-level locking.
  */
 object PayrollLifecycleStateMachine {
 
-    fun submitForApproval(
+    fun markCalculated(
         run: PayrollRunRecord,
         summary: PayrollRunCalculationSummary,
         actor: UserAccount
     ): TransitionOutcome {
         if (!RolePermissionPolicy.hasPermission(actor, Permission.CALCULATE_PAYROLL)) {
-            return TransitionOutcome.Rejected("Your role cannot submit a payroll run for review.")
+            return TransitionOutcome.Rejected("Your role cannot calculate payroll.")
         }
         if (run.state == PayrollRunState.FINALIZED_LOCKED) {
             return TransitionOutcome.Rejected("This period is locked and cannot be modified.")
         }
-        if (run.state !in setOf(
-                PayrollRunState.DRAFT,
-                PayrollRunState.CALCULATED,
-                PayrollRunState.RETURNED_FOR_CORRECTION
-            )
-        ) {
-            return TransitionOutcome.Rejected("Run is already ${run.state.displayName.lowercase()}.")
-        }
         if (summary.includedCount <= 0) {
-            return TransitionOutcome.Rejected("At least one ready employee is required before submitting.")
+            return TransitionOutcome.Rejected("At least one ready employee is required.")
         }
         return TransitionOutcome.Success(
             updatedRun = run.copy(
-                state = PayrollRunState.REVIEW_REQUIRED,
+                state = PayrollRunState.CALCULATED,
                 returnReason = null,
                 contributorIds = run.contributorIds + actor.userId
             ),
-            auditMessage = "Submitted ${summary.period.label} calculation (${summary.includedCount} staff) for approval"
-        )
-    }
-
-    fun approveRun(
-        run: PayrollRunRecord,
-        summary: PayrollRunCalculationSummary,
-        actor: UserAccount,
-        rules: ComplianceRuleSet,
-        isOnline: Boolean
-    ): TransitionOutcome {
-        if (!RolePermissionPolicy.hasPermission(actor, Permission.APPROVE_PAYROLL)) {
-            return TransitionOutcome.Rejected("Only an authorized approver can approve payroll.")
-        }
-        if (!isOnline) {
-            return TransitionOutcome.Rejected("Approval needs an active connection to verify authoritative state.")
-        }
-        if (run.state == PayrollRunState.FINALIZED_LOCKED) {
-            return TransitionOutcome.Rejected("This run is already locked.")
-        }
-        if (run.state != PayrollRunState.REVIEW_REQUIRED && run.state != PayrollRunState.DRAFT) {
-            return TransitionOutcome.Rejected("Only runs awaiting review can be approved.")
-        }
-        val touchedByActor = actor.userId == run.preparedById || run.contributorIds.contains(actor.userId)
-        if (!rules.preparerMayApprove && touchedByActor) {
-            return TransitionOutcome.Rejected(
-                "Separation of duties: ${actor.fullName} prepared or modified this run and cannot approve it even with multiple roles."
-            )
-        }
-        if (summary.includedCount <= 0) {
-            return TransitionOutcome.Rejected("Cannot approve a run with zero ready employees.")
-        }
-        val auditRef = "PS-${summary.period.periodId.replace("-", "").takeLast(4)}-APR"
-        return TransitionOutcome.Success(
-            updatedRun = run.copy(
-                state = PayrollRunState.APPROVED,
-                approvedById = actor.userId,
-                approvedByName = actor.fullName,
-                auditRef = auditRef,
-                returnReason = null
-            ),
-            auditMessage = "Approved ${summary.period.label} payroll (${summary.includedCount} included)"
-        )
-    }
-
-    fun sendBackForCorrection(
-        run: PayrollRunRecord,
-        actor: UserAccount,
-        reason: String,
-        isOnline: Boolean
-    ): TransitionOutcome {
-        if (!RolePermissionPolicy.hasPermission(actor, Permission.APPROVE_PAYROLL)) {
-            return TransitionOutcome.Rejected("Only an authorized approver can return a payroll run.")
-        }
-        if (!isOnline) {
-            return TransitionOutcome.Rejected("Returning a run requires an active connection.")
-        }
-        if (run.state == PayrollRunState.FINALIZED_LOCKED) {
-            return TransitionOutcome.Rejected("A locked run cannot be sent back.")
-        }
-        if (reason.trim().isEmpty()) {
-            return TransitionOutcome.Rejected("Write what must be fixed.")
-        }
-        return TransitionOutcome.Success(
-            updatedRun = run.copy(
-                state = PayrollRunState.RETURNED_FOR_CORRECTION,
-                returnReason = reason.trim()
-            ),
-            auditMessage = "Sent back payroll run: ${reason.trim()}"
+            auditMessage = "Calculated ${summary.period.label} payroll (${summary.includedCount} ready staff)"
         )
     }
 
@@ -133,16 +56,18 @@ object PayrollLifecycleStateMachine {
         if (run.state == PayrollRunState.FINALIZED_LOCKED) {
             return TransitionOutcome.Rejected("This period is already locked.")
         }
-        if (run.state != PayrollRunState.APPROVED) {
-            return TransitionOutcome.Rejected("Payroll must be approved before it can be finalized and locked.")
+        if (summary.includedCount <= 0) {
+            return TransitionOutcome.Rejected("At least one ready employee is required before finalizing.")
         }
         if (!confirmedTotals) {
-            return TransitionOutcome.Rejected("Confirm the totals and exclusions before locking.")
+            return TransitionOutcome.Rejected("Confirm the totals and biometric/PIN verification before locking.")
         }
         val lockRef = "PS-${summary.period.periodId.replace("-", "").takeLast(4)}-FIN-01"
         return TransitionOutcome.Success(
             updatedRun = run.copy(
                 state = PayrollRunState.FINALIZED_LOCKED,
+                approvedById = actor.userId,
+                approvedByName = actor.fullName,
                 finalizedByName = actor.fullName,
                 finalizedAt = now,
                 auditRef = lockRef

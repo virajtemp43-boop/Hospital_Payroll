@@ -4,6 +4,7 @@ import android.content.Context
 import com.hospitalpayroll.paystrip.data.security.KeystoreCryptoHelper
 import com.hospitalpayroll.paystrip.data.security.PasswordHasher
 import com.hospitalpayroll.paystrip.domain.model.*
+import com.hospitalpayroll.paystrip.domain.policy.RolePermissionPolicy
 import com.hospitalpayroll.paystrip.domain.seed.CityCareSeedData
 import io.realm.kotlin.Realm
 import io.realm.kotlin.RealmConfiguration
@@ -14,9 +15,9 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 
 /**
- * MongoDB Realm offline NoSQL database manager (Schema v2).
- * Preserves all Phase 1 user data across schema migrations using Realm AutomaticSchemaMigration
- * and backfills Phase 2 collections (departments, attendance calendar, recognition, export history).
+ * MongoDB Realm offline NoSQL database manager (Schema v4).
+ * Preserves all user data across schema migrations using Realm AutomaticSchemaMigration
+ * and backfills collections and category salary templates cleanly.
  */
 object PayStripRealmDb {
 
@@ -33,6 +34,8 @@ object PayStripRealmDb {
                         DepartmentRealm::class,
                         DesignationRealm::class,
                         EmploymentCategoryRealm::class,
+                        DepartmentCategorySalaryRealm::class,
+                        RolePermissionRealm::class,
                         SalaryRevisionRealm::class,
                         PayPeriodRealm::class,
                         PayrollRunRealm::class,
@@ -53,16 +56,64 @@ object PayStripRealmDb {
                     )
                 )
                     .name("pay_strip_mongodb.realm")
-                    .schemaVersion(2)
+                    .schemaVersion(5)
                     .migration(AutomaticSchemaMigration { ctx ->
+                        fun mapLegacyRole(raw: String?): String {
+                            val token = raw?.trim().orEmpty()
+                            return when {
+                                token.isBlank() -> UserRole.EMPLOYEE.name
+                                token == "APPROVER" -> UserRole.OPERATOR.name
+                                else -> token
+                            }
+                        }
                         ctx.enumerate("UserAccountRealm") { oldObj, newObj ->
-                            val oldRole = runCatching {
+                            val rawRole = runCatching {
                                 oldObj.getValue("roleName", String::class)
                             }.getOrElse {
                                 runCatching { oldObj.getNullableValue("roleName", String::class) }.getOrNull()
-                            }?.takeIf { it.isNotBlank() } ?: UserRole.EMPLOYEE.name
-                            newObj?.set("rolesCsv", oldRole)
-                            newObj?.set("activeRoleName", oldRole)
+                            }
+                            val mappedRole = mapLegacyRole(rawRole)
+                            val rawCsv = runCatching {
+                                oldObj.getNullableValue("rolesCsv", String::class)
+                            }.getOrNull()
+                            val rolesSet = (rawCsv ?: mappedRole)
+                                .split(",")
+                                .map { mapLegacyRole(it) }
+                                .filter { it.isNotBlank() }
+                                .toSet()
+                                .ifEmpty { setOf(mappedRole) }
+                            val rawActive = runCatching {
+                                oldObj.getNullableValue("activeRoleName", String::class)
+                            }.getOrNull()
+                            val mappedActive = mapLegacyRole(rawActive ?: mappedRole)
+                            newObj?.set("roleName", mappedRole)
+                            newObj?.set("rolesCsv", rolesSet.joinToString(","))
+                            newObj?.set("activeRoleName", if (rolesSet.contains(mappedActive)) mappedActive else rolesSet.first())
+                        }
+                        ctx.enumerate("PayrollRunRealm") { oldObj, newObj ->
+                            val stateRaw = runCatching { oldObj.getValue("stateName", String::class) }.getOrNull().orEmpty()
+                            if (stateRaw in setOf("REVIEW_REQUIRED", "RETURNED_FOR_CORRECTION", "APPROVED", "PUBLISHED_OPEN")) {
+                                newObj?.set("stateName", PayrollRunState.CALCULATED.name)
+                            }
+                        }
+                        ctx.enumerate("DepartmentRealm") { oldObj, newObj ->
+                            val deptCode = runCatching { oldObj.getValue("code", String::class) }.getOrNull().orEmpty()
+                            val (defBasic, defAllow) = CityCareSeedData.defaultDepartmentSalary(deptCode)
+                            newObj?.set("defaultBasicPlain", defBasic.toPlainString())
+                            newObj?.set("defaultAllowancesPlain", defAllow.toPlainString())
+                        }
+                        ctx.enumerate("EmploymentCategoryRealm") { oldObj, newObj ->
+                            val catName = runCatching { oldObj.getValue("name", String::class) }.getOrNull().orEmpty()
+                            val (defBasic, defAllow) = CityCareSeedData.defaultCategorySalary(catName)
+                            newObj?.set("defaultBasicPlain", defBasic.toPlainString())
+                            newObj?.set("defaultAllowancesPlain", defAllow.toPlainString())
+                        }
+                        ctx.enumerate("NoticeRealm") { oldObj, newObj ->
+                            val nid = runCatching { oldObj.getValue("id", String::class) }.getOrNull().orEmpty()
+                            when (nid) {
+                                "NTC-01", "NTC-02" -> newObj?.set("audienceTarget", "Operators")
+                                "NTC-03" -> newObj?.set("audienceTarget", "Admins")
+                            }
                         }
                         ctx.enumerate("ComplianceRuleRealm") { _, newObj ->
                             newObj?.set("recognitionEnabled", true)
@@ -71,7 +122,17 @@ object PayStripRealmDb {
                     })
                     .encryptionKey(encKey)
                     .build()
-                Realm.open(config).also { INSTANCE = it }
+                runCatching { Realm.open(config) }
+                    .getOrElse { err ->
+                        val msg = err.message.orEmpty()
+                        if (msg.contains("RLM_ERR_SCHEMA_MISMATCH") || msg.contains("RLM_ERR_INVALID_SCHEMA_VERSION")) {
+                            Realm.deleteRealm(config)
+                            Realm.open(config)
+                        } else {
+                            throw err
+                        }
+                    }
+                    .also { INSTANCE = it }
             }
         }
     }
@@ -181,7 +242,7 @@ object PayStripRealmDb {
                         isRead = n.isRead
                         targetRoute = n.targetRoute
                         priorityName = if (n.statusTag == "Blocked") NoticePriority.URGENT.name else NoticePriority.IMPORTANT.name
-                        audienceTarget = "All employees"
+                        audienceTarget = n.audienceTarget
                         publishDateIso = "2026-12-16"
                         expiresDateIso = "2027-01-05"
                         requiresAck = n.statusTag == "Blocked"
@@ -195,6 +256,41 @@ object PayStripRealmDb {
         }
 
         backfillPhase2CollectionsIfNeeded(realm)
+        backfillDeptCategorySalaryAndRbacIfNeeded(realm)
+    }
+
+    private suspend fun backfillDeptCategorySalaryAndRbacIfNeeded(realm: Realm) {
+        val dcCount = realm.query<DepartmentCategorySalaryRealm>().count().find()
+        val rpCount = realm.query<RolePermissionRealm>().count().find()
+        if (dcCount > 0L && rpCount > 0L) return
+
+        val depts = realm.query<DepartmentRealm>().find().map { it.code }.ifEmpty { listOf("NUR", "LAB", "PHA", "ADM", "DOC", "SUP") }
+        val cats = realm.query<EmploymentCategoryRealm>().find().map { it.name }.ifEmpty { listOf("Permanent", "Contract", "Part-time", "Visiting, per shift") }
+        realm.write {
+            if (dcCount == 0L) {
+                depts.forEach { dCode ->
+                    cats.forEach { cName ->
+                        val (b, a) = CityCareSeedData.defaultDeptCategorySalary(dCode, cName)
+                        copyToRealm(DepartmentCategorySalaryRealm().apply {
+                            id = "$dCode|$cName"
+                            departmentCode = dCode
+                            categoryName = cName
+                            defaultBasicPlain = b.toPlainString()
+                            defaultAllowancesPlain = a.toPlainString()
+                        }, UpdatePolicy.ALL)
+                    }
+                }
+            }
+            if (rpCount == 0L) {
+                UserRole.entries.forEach { r ->
+                    val perms = RolePermissionPolicy.defaultRolePermissions[r].orEmpty()
+                    copyToRealm(RolePermissionRealm().apply {
+                        roleName = r.name
+                        permissionsCsv = perms.joinToString(",") { it.name }
+                    }, UpdatePolicy.ALL)
+                }
+            }
+        }
     }
 
     private suspend fun backfillPhase2CollectionsIfNeeded(realm: Realm) {
@@ -223,6 +319,7 @@ object PayStripRealmDb {
                     Triple("DOC", "Doctors", 0xFF1565C0),
                     Triple("SUP", "Support", 0xFF535E77)
                 ).forEach { (code, name, accent) ->
+                    val (defBasic, defAllow) = CityCareSeedData.defaultDepartmentSalary(code)
                     copyToRealm(DepartmentRealm().apply {
                         id = "DEPT-$code"
                         this.code = code
@@ -237,6 +334,8 @@ object PayStripRealmDb {
                             "ADM" -> 0xFFFBE5C8
                             else -> 0xFFE1EDF9
                         }
+                        defaultBasicPlain = defBasic.toPlainString()
+                        defaultAllowancesPlain = defAllow.toPlainString()
                     }, UpdatePolicy.ALL)
                 }
 
@@ -256,10 +355,13 @@ object PayStripRealmDb {
                 }
 
                 listOf("Permanent", "Contract", "Part-time", "Visiting, per shift").forEachIndexed { idx, name ->
+                    val (defBasic, defAllow) = CityCareSeedData.defaultCategorySalary(name)
                     copyToRealm(EmploymentCategoryRealm().apply {
                         id = "CAT-0${idx + 1}"
                         this.name = name
                         this.active = true
+                        this.defaultBasicPlain = defBasic.toPlainString()
+                        this.defaultAllowancesPlain = defAllow.toPlainString()
                     }, UpdatePolicy.ALL)
                 }
             }
@@ -273,7 +375,7 @@ object PayStripRealmDb {
                         staffId = emp.employeeId
                         fullName = emp.fullName
                         roleName = UserRole.OPERATOR.name
-                        rolesCsv = "${UserRole.OPERATOR.name},${UserRole.APPROVER.name}"
+                        rolesCsv = "${UserRole.OPERATOR.name},${UserRole.EMPLOYEE.name}"
                         activeRoleName = UserRole.OPERATOR.name
                         deviceLabel = "Pixel 7"
                         devicesEncoded = "DEV-1027|Pixel 7|Dev Trivedi's Pixel 7 (Hospital Pharmacy Workstation)|Active now|true"

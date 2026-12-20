@@ -162,12 +162,11 @@ class Phase2ExportAndDeviceTest {
         )
         val users = CityCareSeedData.initialUsers()
         val meera = users.first { it.staffId == "HSP-1014" }
-        val approver = users.first { it.role == UserRole.APPROVER }
-        val avatar = CityCareSeedData.employees.first().avatar
+        val operator = users.first { it.role == UserRole.OPERATOR }
+        val admin = users.first { it.role == UserRole.ADMIN }
 
-        val notices = listOf(
-            AppNoticeRecord("N1", "All staff notice", "Info", null, false, false, "my_payslips", audienceTarget = "All employees", expiresDateIso = null),
-            AppNoticeRecord("N2", "Run ready for approval", "Check", null, true, false, "approve", audienceTarget = "Approvers", expiresDateIso = null),
+        val seedNotices = CityCareSeedData.initialNotices()
+        val personalAndAdHoc = listOf(
             AppNoticeRecord("N3", "Reply to your query", "Answered", null, true, false, "my_payslips", audienceTarget = "STAFF:HSP-1014", expiresDateIso = null),
             AppNoticeRecord("N4", "Other staff private reply", "Answered", null, true, false, "my_payslips", audienceTarget = "STAFF:HSP-1002", expiresDateIso = null)
         )
@@ -187,18 +186,24 @@ class Phase2ExportAndDeviceTest {
             payQuestions = emptyList(),
             users = users,
             auditEvents = emptyList(),
-            notices = notices,
+            notices = seedNotices + personalAndAdHoc,
             rules = CityCareSeedData.defaultRules,
             preferences = AppPreferencesState(),
             committedImportHashes = emptySet(),
             importBatches = emptyList()
         )
 
+        // Employee sees ONLY own + All employees (never blocked staff or new sign-in security alerts)
         val meeraIds = baseSnap.noticesForCurrentUser().map { it.id }.toSet()
-        assertEquals(setOf("N1", "N3"), meeraIds)
+        assertEquals(setOf("NTC-04", "N3"), meeraIds)
 
-        val approverIds = baseSnap.copy(currentUser = approver).noticesForCurrentUser().map { it.id }.toSet()
-        assertEquals(setOf("N1", "N2"), approverIds)
+        // Operator sees Operator notices + All employees
+        val operatorIds = baseSnap.copy(currentUser = operator).noticesForCurrentUser().map { it.id }.toSet()
+        assertEquals(setOf("NTC-01", "NTC-02", "NTC-04"), operatorIds)
+
+        // Admin sees Admin notices + All employees
+        val adminIds = baseSnap.copy(currentUser = admin).noticesForCurrentUser().map { it.id }.toSet()
+        assertEquals(setOf("NTC-03", "NTC-04"), adminIds)
     }
 
     @Test

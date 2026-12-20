@@ -58,13 +58,6 @@ class MainViewModel(
         }
     }
 
-    fun markEmployeeReviewed(employeeId: String, reviewed: Boolean, onResult: (ActionResult) -> Unit) {
-        val snap = snapshot.value ?: return
-        viewModelScope.launch {
-            onResult(repository.markEmployeeReviewed(snap, employeeId, reviewed))
-        }
-    }
-
     fun flagEmployeeInRun(employeeId: String, reason: String, onResult: (ActionResult) -> Unit) {
         val snap = snapshot.value ?: return
         viewModelScope.launch {
@@ -153,11 +146,43 @@ class MainViewModel(
         name: String,
         description: String,
         active: Boolean,
+        defaultBasicRaw: String = "",
+        defaultAllowancesRaw: String = "",
         onResult: (ActionResult) -> Unit
     ) {
         val snap = snapshot.value ?: return
         viewModelScope.launch {
-            onResult(repository.saveDepartment(snap, existingId, code, name, description, active))
+            onResult(repository.saveDepartment(snap, existingId, code, name, description, active, defaultBasicRaw, defaultAllowancesRaw))
+        }
+    }
+
+    fun saveDepartmentCategorySalary(
+        departmentCode: String,
+        categoryName: String,
+        basicRaw: String,
+        allowancesRaw: String,
+        onResult: (ActionResult) -> Unit
+    ) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(repository.saveDepartmentCategorySalary(snap, departmentCode, categoryName, basicRaw, allowancesRaw))
+        }
+    }
+
+    fun saveRolePermissionMatrix(
+        updatedMatrix: Map<UserRole, Set<Permission>>,
+        onResult: (ActionResult) -> Unit
+    ) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(repository.saveRolePermissionMatrix(snap, updatedMatrix))
+        }
+    }
+
+    fun resetRolePermissionMatrix(onResult: (ActionResult) -> Unit) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            onResult(repository.resetRolePermissionMatrix(snap))
         }
     }
 
@@ -178,11 +203,13 @@ class MainViewModel(
         existingId: String?,
         name: String,
         active: Boolean,
+        defaultBasicRaw: String = "",
+        defaultAllowancesRaw: String = "",
         onResult: (ActionResult) -> Unit
     ) {
         val snap = snapshot.value ?: return
         viewModelScope.launch {
-            onResult(repository.saveCategory(snap, existingId, name, active))
+            onResult(repository.saveCategory(snap, existingId, name, active, defaultBasicRaw, defaultAllowancesRaw))
         }
     }
 
@@ -476,24 +503,10 @@ class MainViewModel(
         repository.selectActivePeriod(periodId)
     }
 
-    fun submitForApproval(onResult: (ActionResult) -> Unit) {
+    fun syncAllInputsFromAttendanceCalendar(onResult: (ActionResult) -> Unit) {
         val snap = snapshot.value ?: return
         viewModelScope.launch {
-            onResult(repository.submitRunForApproval(snap))
-        }
-    }
-
-    fun approveRun(onResult: (ActionResult) -> Unit) {
-        val snap = snapshot.value ?: return
-        viewModelScope.launch {
-            onResult(repository.approveRun(snap))
-        }
-    }
-
-    fun sendBackRun(reason: String, onResult: (ActionResult) -> Unit) {
-        val snap = snapshot.value ?: return
-        viewModelScope.launch {
-            onResult(repository.sendBackRun(snap, reason))
+            onResult(repository.syncAllInputsFromAttendanceCalendar(snap))
         }
     }
 
@@ -583,9 +596,7 @@ class MainViewModel(
         pfFlatRaw: String,
         ptFlatRaw: String,
         overtimeRateRaw: String,
-        unpaidLeaveRateRaw: String,
         roundingMode: RoundingModeSetting,
-        preparerMayApprove: Boolean,
         onResult: (ActionResult) -> Unit
     ) {
         val snap = snapshot.value ?: return
@@ -597,11 +608,26 @@ class MainViewModel(
                     pfFlatRaw = pfFlatRaw,
                     ptFlatRaw = ptFlatRaw,
                     overtimeRateRaw = overtimeRateRaw,
-                    unpaidLeaveRateRaw = unpaidLeaveRateRaw,
-                    roundingMode = roundingMode,
-                    preparerMayApprove = preparerMayApprove
+                    roundingMode = roundingMode
                 )
             )
+        }
+    }
+
+    fun exportInputTemplateCsv(context: Context, onDone: (String) -> Unit) {
+        val snap = snapshot.value ?: return
+        viewModelScope.launch {
+            val existingByEmp = snap.activeSummary.employeeResults
+                .mapNotNull { res -> res.input?.let { res.employee.employeeId to it } }
+                .toMap()
+            PayslipPdfGenerator.exportInputTemplateCsv(context, snap.activePeriod, snap.employees, existingByEmp)
+                .onSuccess { file ->
+                    PayslipPdfGenerator.shareFile(context, file, "text/csv", "CSV Input Template ${snap.activePeriod.label}")
+                    onDone("CSV template ready (${file.name}).")
+                }
+                .onFailure {
+                    onDone(it.message ?: "Could not create CSV template.")
+                }
         }
     }
 

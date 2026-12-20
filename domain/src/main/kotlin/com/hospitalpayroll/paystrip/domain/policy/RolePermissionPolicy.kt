@@ -10,7 +10,7 @@ import com.hospitalpayroll.paystrip.domain.model.UserRole
  */
 object RolePermissionPolicy {
 
-    private val rolePermissions: Map<UserRole, Set<Permission>> = mapOf(
+    val defaultRolePermissions: Map<UserRole, Set<Permission>> = mapOf(
         UserRole.EMPLOYEE to setOf(
             Permission.VIEW_OWN_PAYSLIP
         ),
@@ -24,27 +24,20 @@ object RolePermissionPolicy {
             Permission.EDIT_ATTENDANCE_INPUTS,
             Permission.CALCULATE_PAYROLL,
             Permission.REVIEW_EXCEPTIONS,
+            Permission.FINALIZE_LOCK_PAYROLL,
+            Permission.ISSUE_PAYSLIPS,
+            Permission.RECORD_PAYMENTS,
             Permission.VIEW_REPORTS,
             Permission.EXPORT_RECORDS,
             Permission.MANAGE_ARREARS,
             Permission.ANSWER_PAY_QUESTIONS,
             Permission.REVIEW_CORRECTION_REQUESTS
         ),
-        UserRole.APPROVER to setOf(
-            Permission.VIEW_OWN_PAYSLIP,
-            Permission.VIEW_EMPLOYEE_PAYROLL,
-            Permission.REVIEW_EXCEPTIONS,
-            Permission.APPROVE_PAYROLL,
-            Permission.FINALIZE_LOCK_PAYROLL,
-            Permission.ISSUE_PAYSLIPS,
-            Permission.VIEW_REPORTS,
-            Permission.EXPORT_RECORDS,
-            Permission.VIEW_AUDIT_LOG
-        ),
         UserRole.ADMIN to setOf(
             Permission.VIEW_OWN_PAYSLIP,
             Permission.VIEW_EMPLOYEE_PAYROLL,
             Permission.EDIT_EMPLOYEE_PAYROLL,
+            Permission.RECORD_PAYMENTS,
             Permission.VIEW_REPORTS,
             Permission.VIEW_AUDIT_LOG,
             Permission.MANAGE_USERS_ROLES,
@@ -57,8 +50,40 @@ object RolePermissionPolicy {
         )
     )
 
+    @Volatile
+    private var activeRolePermissions: Map<UserRole, Set<Permission>> = defaultRolePermissions
+
+    fun mandatoryPermissionsFor(role: UserRole): Set<Permission> = when (role) {
+        UserRole.EMPLOYEE -> setOf(Permission.VIEW_OWN_PAYSLIP)
+        UserRole.ADMIN -> setOf(
+            Permission.MANAGE_USERS_ROLES,
+            Permission.MANAGE_PAYROLL_SETTINGS,
+            Permission.VIEW_AUDIT_LOG
+        )
+        UserRole.OPERATOR -> emptySet()
+    }
+
+    fun isMandatoryPermission(role: UserRole, permission: Permission): Boolean =
+        permission in mandatoryPermissionsFor(role)
+
+    fun resolveWithGuardrails(overrides: Map<UserRole, Set<Permission>>): Map<UserRole, Set<Permission>> =
+        UserRole.entries.associateWith { role ->
+            val base = overrides[role] ?: defaultRolePermissions[role].orEmpty()
+            base + mandatoryPermissionsFor(role)
+        }
+
+    fun setConfiguredPermissions(overrides: Map<UserRole, Set<Permission>>) {
+        activeRolePermissions = resolveWithGuardrails(overrides)
+    }
+
+    fun resetToDefaults() {
+        activeRolePermissions = defaultRolePermissions
+    }
+
+    fun currentPermissionMatrix(): Map<UserRole, Set<Permission>> = activeRolePermissions
+
     fun hasPermission(role: UserRole, permission: Permission): Boolean =
-        rolePermissions[role]?.contains(permission) == true
+        activeRolePermissions[role]?.contains(permission) == true
 
     fun hasPermission(roles: Set<UserRole>, permission: Permission): Boolean =
         roles.any { hasPermission(it, permission) }
@@ -67,7 +92,7 @@ object RolePermissionPolicy {
         hasPermission(account.effectiveRoles, permission)
 
     fun permissionsFor(role: UserRole): Set<Permission> =
-        rolePermissions[role].orEmpty()
+        activeRolePermissions[role].orEmpty()
 
     fun permissionsFor(roles: Set<UserRole>): Set<Permission> =
         roles.flatMap { permissionsFor(it) }.toSet()
@@ -101,25 +126,17 @@ object RolePermissionPolicy {
         return null
     }
 
-    fun hasOperatorApproverConflict(roles: Set<UserRole>): Boolean =
-        roles.contains(UserRole.OPERATOR) && roles.contains(UserRole.APPROVER)
-
     fun roleDescriptionsFor(roles: Set<UserRole>): List<String> = buildList {
         if (roles.contains(UserRole.EMPLOYEE)) {
             add("See own payslips and attendance")
         }
         if (roles.contains(UserRole.OPERATOR)) {
-            add("Edit inputs and employee records")
-            add("Prepare payroll runs")
-        }
-        if (roles.contains(UserRole.APPROVER)) {
-            add("Review every employee in a run")
-            add("Approve runs prepared by someone else")
+            add("Edit inputs, sync attendance, and finalize payroll runs")
+            add("Record salary payments and release payslips")
         }
         if (roles.contains(UserRole.ADMIN)) {
-            add("Manage users, departments and notices")
-            add("Archive employees")
-            add("Read the audit log")
+            add("Manage users, departments, category salary templates, and notices")
+            add("Manage payroll settings, salary payments, and audit logs")
         }
     }
 }

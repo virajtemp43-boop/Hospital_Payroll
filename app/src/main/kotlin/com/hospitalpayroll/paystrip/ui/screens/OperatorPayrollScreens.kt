@@ -59,11 +59,12 @@ fun PayrollRunHomeScreen(
     onOpenNotices: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenNewRun: () -> Unit,
-    onOpenInputs: () -> Unit,
+    onOpenInputs: (String?) -> Unit,
     onOpenArrears: () -> Unit,
     onOpenPayments: () -> Unit,
     onOpenQuestions: () -> Unit,
     onOpenPreview: () -> Unit,
+    onOpenFinalize: () -> Unit,
     onOpenExceptions: () -> Unit,
     onOpenEmployeeRecord: (String) -> Unit
 ) {
@@ -84,10 +85,22 @@ fun PayrollRunHomeScreen(
     }
 
     val statusTone = when (summary.state) {
-        PayrollRunState.APPROVED, PayrollRunState.FINALIZED_LOCKED -> TagTone.READY
-        PayrollRunState.RETURNED_FOR_CORRECTION -> TagTone.BLOCKED
+        PayrollRunState.FINALIZED_LOCKED -> TagTone.READY
+        PayrollRunState.CALCULATED -> TagTone.READY
         else -> TagTone.PENDING
     }
+    val activeRolePerms = snapshot.rolePermissions[snapshot.currentUser?.activeRole ?: UserRole.OPERATOR].orEmpty()
+    val canInput = Permission.ENTER_MANUAL_INPUTS in activeRolePerms ||
+        Permission.IMPORT_FILES in activeRolePerms ||
+        Permission.EDIT_ATTENDANCE_INPUTS in activeRolePerms
+    val canCalc = Permission.CALCULATE_PAYROLL in activeRolePerms
+    val canFinalize = Permission.FINALIZE_LOCK_PAYROLL in activeRolePerms
+    val canPayments = Permission.RECORD_PAYMENTS in activeRolePerms
+    val canArrears = Permission.MANAGE_ARREARS in activeRolePerms
+    val canQuestions = Permission.ANSWER_PAY_QUESTIONS in activeRolePerms
+    val canExceptions = Permission.REVIEW_EXCEPTIONS in activeRolePerms ||
+        Permission.REVIEW_CORRECTION_REQUESTS in activeRolePerms
+    val canViewEmployeeFile = Permission.VIEW_EMPLOYEE_PAYROLL in activeRolePerms
 
     Column(modifier = Modifier.fillMaxSize()) {
         HospitalTopBar(
@@ -151,21 +164,38 @@ fun PayrollRunHomeScreen(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                QuickActionTile(localizedText("New run", "નવો રન"), Icons.Rounded.AddCircleOutline, Modifier.weight(1f), onOpenNewRun)
-                QuickActionTile(localizedText("Inputs", "ઇનપુટ્સ"), Icons.Rounded.EditNote, Modifier.weight(1f), onOpenInputs)
-                QuickActionTile(appStr(R.string.arrears), Icons.Rounded.Update, Modifier.weight(1f), onOpenArrears)
-                QuickActionTile(appStr(R.string.payments), Icons.Rounded.Payments, Modifier.weight(1f), onOpenPayments)
-                val openQuestions = snapshot.payQuestions.count { !it.answered }
-                QuickActionTile(
-                    if (openQuestions > 0) localizedText("Queries ($openQuestions)", "પ્રશ્નો ($openQuestions)") else localizedText("Questions", "પ્રશ્નો"),
-                    Icons.Rounded.Forum,
-                    Modifier.weight(1f),
-                    onOpenQuestions
-                )
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (canCalc) QuickActionTile(localizedText("New run", "નવો રન"), Icons.Rounded.AddCircleOutline, Modifier.weight(1f), onOpenNewRun)
+                    if (canInput) QuickActionTile(localizedText("Inputs", "ઇનપુટ્સ"), Icons.Rounded.EditNote, Modifier.weight(1f)) { onOpenInputs(null) }
+                    if (canArrears) QuickActionTile(appStr(R.string.arrears), Icons.Rounded.Update, Modifier.weight(1f), onOpenArrears)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (canPayments) QuickActionTile(appStr(R.string.payments), Icons.Rounded.Payments, Modifier.weight(1f), onOpenPayments)
+                    if (canFinalize) {
+                        QuickActionTile(
+                            label = if (summary.state == PayrollRunState.FINALIZED_LOCKED) localizedText("Locked", "લોક થયેલ") else localizedText("Approve & Lock", "મંજૂર અને લોક"),
+                            icon = Icons.Rounded.Lock,
+                            modifier = Modifier.weight(1f),
+                            onClick = onOpenFinalize
+                        )
+                    }
+                    if (canQuestions) {
+                        val openQuestions = snapshot.payQuestions.count { !it.answered }
+                        QuickActionTile(
+                            if (openQuestions > 0) localizedText("Queries ($openQuestions)", "પ્રશ્નો ($openQuestions)") else localizedText("Questions", "પ્રશ્નો"),
+                            Icons.Rounded.Forum,
+                            Modifier.weight(1f),
+                            onOpenQuestions
+                        )
+                    }
+                }
             }
 
             val pendingCorrections = remember(snapshot.attendanceCorrections) {
@@ -184,14 +214,16 @@ fun PayrollRunHomeScreen(
                     }.trim(),
                     tone = TagTone.PENDING
                 )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TactileButton(
-                        text = localizedText("Exceptions & Requests", "અપવાદો અને વિનંતીઓ"),
-                        style = TactileButtonStyle.SECONDARY,
-                        leadingIcon = Icons.Rounded.Checklist,
-                        modifier = Modifier.weight(1f),
-                        onClick = onOpenExceptions
-                    )
+                if (canExceptions) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TactileButton(
+                            text = localizedText("Exceptions & Requests", "અપવાદો અને વિનંતીઓ"),
+                            style = TactileButtonStyle.SECONDARY,
+                            leadingIcon = Icons.Rounded.Checklist,
+                            modifier = Modifier.weight(1f),
+                            onClick = onOpenExceptions
+                        )
+                    }
                 }
             }
 
@@ -250,12 +282,30 @@ fun PayrollRunHomeScreen(
             }
         }
 
-        Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            TactileButton(
-                text = localizedText("Review calculation", "ગણતરી સમીક્ષા કરો"),
-                leadingIcon = Icons.Rounded.Calculate,
-                onClick = onOpenPreview
-            )
+        if (canCalc || canFinalize || Permission.VIEW_EMPLOYEE_PAYROLL in activeRolePerms) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (canCalc || Permission.VIEW_EMPLOYEE_PAYROLL in activeRolePerms) {
+                    TactileButton(
+                        text = localizedText("Preview", "પૂર્વાવલોકન"),
+                        style = TactileButtonStyle.SECONDARY,
+                        leadingIcon = Icons.Rounded.Calculate,
+                        modifier = Modifier.weight(1f),
+                        onClick = onOpenPreview
+                    )
+                }
+                if (canFinalize) {
+                    TactileButton(
+                        text = if (summary.state == PayrollRunState.FINALIZED_LOCKED) localizedText("Locked Summary", "લોક સારાંશ") else localizedText("Approve & Lock", "મંજૂર અને લોક"),
+                        style = if (summary.state == PayrollRunState.FINALIZED_LOCKED) TactileButtonStyle.SECONDARY else TactileButtonStyle.PRIMARY,
+                        leadingIcon = Icons.Rounded.Lock,
+                        modifier = Modifier.weight(1f),
+                        onClick = onOpenFinalize
+                    )
+                }
+            }
         }
     }
 
@@ -308,21 +358,26 @@ fun PayrollRunHomeScreen(
                     KeyValueRow(appStr(R.string.net_payable), MoneyFormatter.formatInr(sel.netPayable, includePaise))
                 }
 
-                if (sel.readiness != EmployeeReadiness.READY) {
+                if (sel.readiness != EmployeeReadiness.READY && canExceptions) {
                     TactileButton(localizedText("Resolve this", "આ ઉકેલો"), onClick = {
                         selectedEmp = null
                         onOpenExceptions()
                     })
                 }
-                TactileButton(appStr(R.string.open_employee_file), style = TactileButtonStyle.SECONDARY, onClick = {
-                    val eid = sel.employee.employeeId
-                    selectedEmp = null
-                    onOpenEmployeeRecord(eid)
-                })
-                TactileButton(appStr(R.string.edit_payroll_inputs), style = TactileButtonStyle.SECONDARY, onClick = {
-                    selectedEmp = null
-                    onOpenInputs()
-                })
+                if (canViewEmployeeFile) {
+                    TactileButton(appStr(R.string.open_employee_file), style = TactileButtonStyle.SECONDARY, onClick = {
+                        val eid = sel.employee.employeeId
+                        selectedEmp = null
+                        onOpenEmployeeRecord(eid)
+                    })
+                }
+                if (canInput) {
+                    TactileButton(appStr(R.string.edit_payroll_inputs), style = TactileButtonStyle.SECONDARY, onClick = {
+                        val eid = sel.employee.employeeId
+                        selectedEmp = null
+                        onOpenInputs(eid)
+                    })
+                }
                 TactileButton(appStr(R.string.close), style = TactileButtonStyle.SECONDARY, onClick = { selectedEmp = null })
                 Spacer(Modifier.height(8.dp))
             }
@@ -382,6 +437,7 @@ private fun QuickActionTile(
 fun PayrollInputsScreen(
     snapshot: PayrollAppSnapshot,
     viewModel: MainViewModel,
+    initialEmployeeId: String? = null,
     onBack: () -> Unit,
     onOpenNotices: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -389,9 +445,13 @@ fun PayrollInputsScreen(
 ) {
     val colors = LocalPayStripColors.current
     val context = LocalContext.current
-    var activeTab by remember { mutableIntStateOf(0) }
+    var activeTab by remember { mutableIntStateOf(0) } // 0 Manual & Attendance, 1 File import
     val employeeOptions = snapshot.employees
-    var selectedEmpIdx by remember { mutableIntStateOf(0) }
+    val initialIdx = remember(initialEmployeeId, employeeOptions) {
+        if (initialEmployeeId.isNullOrBlank()) 0
+        else employeeOptions.indexOfFirst { it.employeeId == initialEmployeeId }.takeIf { it >= 0 } ?: 0
+    }
+    var selectedEmpIdx by remember(initialIdx) { mutableIntStateOf(initialIdx) }
     val safeEmpIdx = selectedEmpIdx.coerceIn(0, (employeeOptions.size - 1).coerceAtLeast(0))
     val selectedEmp = employeeOptions.getOrNull(safeEmpIdx)
 
@@ -402,17 +462,32 @@ fun PayrollInputsScreen(
     var payableDays by remember { mutableStateOf("31") }
     var paidLeave by remember { mutableStateOf("0") }
     var unpaidLeave by remember { mutableStateOf("0") }
+    var manualUnpaidOverride by remember { mutableStateOf(false) }
     var otHours by remember { mutableStateOf("0") }
     var extraAllowance by remember { mutableStateOf("") }
     var extraDeduction by remember { mutableStateOf("") }
     var reasonNote by remember { mutableStateOf("") }
 
+    fun recomputeUnpaidIfAuto(daysStr: String = payableDays, paidStr: String = paidLeave) {
+        if (!manualUnpaidOverride) {
+            val total = snapshot.activePeriod.totalDays
+            val d = (daysStr.trim().toIntOrNull() ?: 0).coerceAtLeast(0)
+            val pl = (paidStr.trim().toIntOrNull() ?: 0).coerceAtLeast(0)
+            unpaidLeave = (total - d - pl).coerceAtLeast(0).toString()
+        }
+    }
+
     // Pre-fill existing values whenever employee or active period changes
-    LaunchedEffect(selectedEmp?.employeeId, snapshot.activePeriod.periodId) {
+    LaunchedEffect(selectedEmp?.employeeId, snapshot.activePeriod.periodId, existingCalc) {
         val inp = existingCalc?.input
-        payableDays = inp?.payableDays?.toString() ?: snapshot.activePeriod.totalDays.toString()
-        paidLeave = (inp?.paidLeaveDays ?: 0).toString()
-        unpaidLeave = (inp?.unpaidLeaveDays ?: 0).toString()
+        val total = snapshot.activePeriod.totalDays
+        val pDays = inp?.payableDays ?: total
+        val plDays = inp?.paidLeaveDays ?: 0
+        val ulDays = inp?.unpaidLeaveDays ?: (total - pDays - plDays).coerceAtLeast(0)
+        payableDays = pDays.toString()
+        paidLeave = plDays.toString()
+        unpaidLeave = ulDays.toString()
+        manualUnpaidOverride = (pDays + plDays + ulDays) != total
         otHours = (inp?.overtimeHours ?: 0).toString()
         extraAllowance = inp?.extraAllowance?.takeIf { it > java.math.BigDecimal.ZERO }?.toPlainString().orEmpty()
         extraDeduction = inp?.extraDeduction?.takeIf { it > java.math.BigDecimal.ZERO }?.toPlainString().orEmpty()
@@ -421,6 +496,9 @@ fun PayrollInputsScreen(
 
     var feedbackBanner by remember { mutableStateOf<Pair<String, TagTone>?>(null) }
     var showReviewSheet by remember { mutableStateOf(false) }
+    val activeRolePerms = snapshot.rolePermissions[snapshot.currentUser?.activeRole ?: UserRole.OPERATOR].orEmpty()
+    val canManualInput = Permission.ENTER_MANUAL_INPUTS in activeRolePerms || Permission.EDIT_ATTENDANCE_INPUTS in activeRolePerms
+    val canImportFiles = Permission.IMPORT_FILES in activeRolePerms
 
     // Import 4-step state
     var importStep by remember { mutableIntStateOf(0) }
@@ -470,62 +548,190 @@ fun PayrollInputsScreen(
             }
         }
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            StatusNoteBanner("${localizedText("Active pay period", "સક્રિય પગાર સમયગાળો")}: ${snapshot.activePeriod.label} (${appStr(R.string.days_fmt, snapshot.activePeriod.totalDays)})", TagTone.READY)
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                StatusNoteBanner("${localizedText("Active pay period", "સક્રિય પગાર સમયગાળો")}: ${snapshot.activePeriod.label} (${appStr(R.string.days_fmt, snapshot.activePeriod.totalDays)})", TagTone.READY)
 
-            FilterTabRow(
-                titles = listOf(localizedText("Manual", "મેન્યુઅલ"), localizedText("File import", "ફાઇલ આયાત"), appStr(R.string.report_tab_attendance)),
-                selectedIndex = activeTab,
-                onSelect = { activeTab = it; feedbackBanner = null }
-            )
+                FilterTabRow(
+                    titles = listOf(
+                        localizedText("Manual & Attendance", "મેન્યુઅલ અને હાજરી"),
+                        localizedText("CSV / XLSX Import", "CSV / XLSX આયાત")
+                    ),
+                    selectedIndex = activeTab,
+                    onSelect = { activeTab = it; feedbackBanner = null }
+                )
 
-            when (activeTab) {
-                0 -> {
-                    Text(localizedText("Type values for one employee, then review and save them.", "એક કર્મચારીની વિગતો દાખલ કરો, પછી ચકાસીને સાચવો."), style = PayStripTypography.Body, color = colors.ink)
-                    if (employeeOptions.isNotEmpty()) {
-                        PayStripDropdownField(
-                            label = appStr(R.string.role_employee),
-                            selectedText = selectedEmp?.let { "${it.fullName}, ${it.employeeId}" } ?: "",
-                            options = employeeOptions.map { "${it.fullName}, ${it.employeeId}" },
-                            onSelect = { selectedEmpIdx = it; feedbackBanner = null }
-                        )
-                    }
-                    PayStripTextField(appStr(R.string.payable_days_req), payableDays, { payableDays = it; feedbackBanner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                    PayStripTextField(appStr(R.string.paid_leave_days), paidLeave, { paidLeave = it; feedbackBanner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                    PayStripTextField(appStr(R.string.unpaid_leave_days), unpaidLeave, { unpaidLeave = it; feedbackBanner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                    PayStripTextField(appStr(R.string.overtime_hours), otHours, { otHours = it; feedbackBanner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                    PayStripTextField(appStr(R.string.allowance_opt), extraAllowance, { extraAllowance = it; feedbackBanner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                    PayStripTextField(appStr(R.string.deduction_opt), extraDeduction, { extraDeduction = it; feedbackBanner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                    PayStripTextField(appStr(R.string.reason_notes), reasonNote, { reasonNote = it }, placeholder = localizedText("Reason for adjustment or note", "ફેરફારનું કારણ અથવા નોંધ"))
-
-                    TactileButton(appStr(R.string.review_entry), leadingIcon = Icons.Rounded.FactCheck, onClick = {
-                        val d = payableDays.trim().toIntOrNull()
-                        val pl = paidLeave.trim().toIntOrNull() ?: 0
-                        val ul = unpaidLeave.trim().toIntOrNull() ?: 0
-                        val ot = otHours.trim().toIntOrNull() ?: 0
-                        if (d == null || d < 0 || pl < 0 || ul < 0 || (d + pl + ul) > snapshot.activePeriod.totalDays || ot < 0) {
-                            feedbackBanner = "Enter valid payable days. Payable + paid leave + unpaid leave cannot exceed ${snapshot.activePeriod.totalDays}." to TagTone.BLOCKED
-                        } else {
-                            feedbackBanner = null
-                            showReviewSheet = true
+                when (activeTab) {
+                    0 -> {
+                        if (!canManualInput) {
+                            StatusNoteBanner(
+                                localizedText(
+                                    "Manual & calendar input editing is restricted for your active role in the Role Permission Matrix.",
+                                    "તમારી સક્રિય ભૂમિકા માટે મેન્યુઅલ અને કેલેન્ડર ઇનપુટ સંપાદન અવરોધિત છે."
+                                ),
+                                TagTone.PENDING
+                            )
                         }
-                    })
-                }
+                        TactileButton(
+                            text = localizedText("Sync all from attendance calendar", "હાજરી કેલેન્ડરમાંથી બધા સિંક કરો"),
+                            style = TactileButtonStyle.SECONDARY,
+                            leadingIcon = Icons.Rounded.Sync,
+                            enabled = canManualInput,
+                            onClick = {
+                                viewModel.syncAllInputsFromAttendanceCalendar { res ->
+                                    feedbackBanner = when (res) {
+                                        is ActionResult.Success -> res.message to TagTone.READY
+                                        is ActionResult.Failure -> res.message to TagTone.BLOCKED
+                                    }
+                                }
+                            }
+                        )
+                        Text(localizedText("Edit payable days & leave for one employee — unpaid leave updates automatically.", "એક કર્મચારીના ચૂકવેલ દિવસો અને રજા દાખલ કરો — બિન-ચૂકવેલ રજા આપમેળે ગણાય છે."), style = PayStripTypography.Body, color = colors.ink)
+                        if (employeeOptions.isNotEmpty()) {
+                            PayStripDropdownField(
+                                label = appStr(R.string.role_employee),
+                                selectedText = selectedEmp?.let { "${it.fullName}, ${it.employeeId}" } ?: "",
+                                options = employeeOptions.map { "${it.fullName}, ${it.employeeId}" },
+                                onSelect = { selectedEmpIdx = it; feedbackBanner = null }
+                            )
+                        }
+                        PayStripTextField(
+                            label = appStr(R.string.payable_days_req),
+                            value = payableDays,
+                            onValueChange = { next ->
+                                val clean = next.filter { ch -> ch.isDigit() }.take(2)
+                                payableDays = clean
+                                recomputeUnpaidIfAuto(daysStr = clean)
+                                feedbackBanner = null
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                        )
+                        PayStripTextField(
+                            label = appStr(R.string.paid_leave_days),
+                            value = paidLeave,
+                            onValueChange = { next ->
+                                val clean = next.filter { ch -> ch.isDigit() }.take(2)
+                                paidLeave = clean
+                                recomputeUnpaidIfAuto(paidStr = clean)
+                                feedbackBanner = null
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                        )
+                        if (manualUnpaidOverride) {
+                            PayStripTextField(
+                                label = appStr(R.string.unpaid_leave_days),
+                                value = unpaidLeave,
+                                onValueChange = { next ->
+                                    unpaidLeave = next.filter { ch -> ch.isDigit() }.take(2)
+                                    feedbackBanner = null
+                                },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                            )
+                        } else {
+                            SectionBox {
+                                KeyValueRow(
+                                    label = appStr(R.string.unpaid_leave_days),
+                                    value = "$unpaidLeave (${localizedText("Auto", "આપમેળે")})",
+                                    showTopDivider = false,
+                                    valueColor = colors.primary
+                                )
+                            }
+                        }
+                        val accounted = (payableDays.toIntOrNull() ?: 0) + (paidLeave.toIntOrNull() ?: 0) + (unpaidLeave.toIntOrNull() ?: 0)
+                        SectionBox {
+                            KeyValueRow(appStr(R.string.days_accounted_for), "$accounted / ${snapshot.activePeriod.totalDays}", showTopDivider = false)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                manualUnpaidOverride = !manualUnpaidOverride
+                                recomputeUnpaidIfAuto()
+                            },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = manualUnpaidOverride,
+                                onCheckedChange = {
+                                    manualUnpaidOverride = it
+                                    recomputeUnpaidIfAuto()
+                                }
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                localizedText("Override unpaid leave manually", "બિન-ચૂકવેલ રજા મેન્યુઅલી બદલો"),
+                                style = PayStripTypography.Caption,
+                                color = colors.muted
+                            )
+                        }
+                        PayStripTextField(appStr(R.string.overtime_hours), otHours, { otHours = it.filter { ch -> ch.isDigit() }.take(3); feedbackBanner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                        PayStripTextField(appStr(R.string.allowance_opt), extraAllowance, { extraAllowance = it; feedbackBanner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                        PayStripTextField(appStr(R.string.deduction_opt), extraDeduction, { extraDeduction = it; feedbackBanner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                        PayStripTextField(appStr(R.string.reason_notes), reasonNote, { reasonNote = it }, placeholder = localizedText("Reason for adjustment or note", "ફેરફારનું કારણ અથવા નોંધ"))
 
-                1 -> {
+                        TactileButton(appStr(R.string.review_entry), leadingIcon = Icons.Rounded.FactCheck, enabled = canManualInput, onClick = {
+                            val d = payableDays.trim().toIntOrNull()
+                            val pl = paidLeave.trim().toIntOrNull() ?: 0
+                            val ul = unpaidLeave.trim().toIntOrNull() ?: 0
+                            val ot = otHours.trim().toIntOrNull() ?: 0
+                            if (d == null || d < 0 || pl < 0 || ul < 0 || (d + pl + ul) > snapshot.activePeriod.totalDays || ot < 0) {
+                                feedbackBanner = "Enter valid payable days. Payable + paid leave + unpaid leave cannot exceed ${snapshot.activePeriod.totalDays}." to TagTone.BLOCKED
+                            } else {
+                                feedbackBanner = null
+                                showReviewSheet = true
+                            }
+                        })
+                    }
+
+                    else -> {
                     when (importStep) {
                         0 -> {
-                            Text("Step 1 of 4. Choose a CSV or XLSX file for ${snapshot.activePeriod.label}.", style = PayStripTypography.BodyBold, color = colors.ink)
-                            TactileButton(appStr(R.string.choose_csv_xlsx), leadingIcon = Icons.Rounded.UploadFile, onClick = {
+                            if (!canImportFiles) {
+                                StatusNoteBanner(
+                                    localizedText(
+                                        "CSV / XLSX import is disabled for your role by the Role Permission Matrix.",
+                                        "તમારી ભૂમિકા માટે CSV / XLSX આયાત પરવાનગી બંધ છે."
+                                    ),
+                                    TagTone.PENDING
+                                )
+                            }
+                            Text(localizedText("Step 1 of 4. Choose a CSV or XLSX file for ${snapshot.activePeriod.label}.", "પગલું 1 / 4. ${snapshot.activePeriod.label} માટે CSV અથવા XLSX ફાઇલ પસંદ કરો."), style = PayStripTypography.BodyBold, color = colors.ink)
+                            SectionBox {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        localizedText("Expected CSV / XLSX columns", "જરૂરી CSV / XLSX કૉલમ ફોર્મેટ"),
+                                        style = PayStripTypography.BodyBold,
+                                        color = colors.ink
+                                    )
+                                    Text(
+                                        "Emp_ID, Name, Days, OT_Hrs, Unpaid_Leave",
+                                        style = PayStripTypography.Code.copy(fontSize = 12.sp),
+                                        color = colors.primary
+                                    )
+                                    Text(
+                                        localizedText("Example: HSP-1002, Kiran Desai, 28, 4, 0", "ઉદાહરણ: HSP-1002, Kiran Desai, 28, 4, 0"),
+                                        style = PayStripTypography.Caption,
+                                        color = colors.muted
+                                    )
+                                }
+                            }
+                            TactileButton(appStr(R.string.choose_csv_xlsx), leadingIcon = Icons.Rounded.UploadFile, enabled = canImportFiles, onClick = {
                                 filePicker.launch(arrayOf("*/*"))
                             })
+                            TactileButton(
+                                text = localizedText("Download / share CSV template", "CSV ટેમ્પલેટ ડાઉનલોડ / શેર કરો"),
+                                style = TactileButtonStyle.SECONDARY,
+                                leadingIcon = Icons.Rounded.Download,
+                                onClick = {
+                                    viewModel.exportInputTemplateCsv(context) { msg ->
+                                        feedbackBanner = msg to TagTone.READY
+                                    }
+                                }
+                            )
                             TactileButton(appStr(R.string.load_sample_csv), style = TactileButtonStyle.SECONDARY, onClick = {
                                 val parsed = viewModel.loadSampleImport()
                                 spreadsheet = parsed
@@ -642,42 +848,13 @@ fun PayrollInputsScreen(
                         }
                     }
                 }
-
-                2 -> {
-                    Text("Only what payroll needs. This does not manage shifts.", style = PayStripTypography.Body, color = colors.ink)
-                    if (employeeOptions.isNotEmpty()) {
-                        PayStripDropdownField(
-                            label = "Employee",
-                            selectedText = selectedEmp?.let { "${it.fullName}, ${it.employeeId}" } ?: "",
-                            options = employeeOptions.map { "${it.fullName}, ${it.employeeId}" },
-                            onSelect = { selectedEmpIdx = it; feedbackBanner = null }
-                        )
-                    }
-                    PayStripTextField(appStr(R.string.payable_days_req), payableDays, { payableDays = it; feedbackBanner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                    PayStripTextField(appStr(R.string.paid_leave_days), paidLeave, { paidLeave = it; feedbackBanner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                    PayStripTextField(appStr(R.string.unpaid_leave_days), unpaidLeave, { unpaidLeave = it; feedbackBanner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                    PayStripTextField(appStr(R.string.overtime_hours), otHours, { otHours = it; feedbackBanner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-
-                    val accounted = (payableDays.toIntOrNull() ?: 0) + (paidLeave.toIntOrNull() ?: 0) + (unpaidLeave.toIntOrNull() ?: 0)
-                    SectionBox {
-                        KeyValueRow(appStr(R.string.days_accounted_for), "$accounted / ${snapshot.activePeriod.totalDays}", showTopDivider = false)
-                    }
-
-                    TactileButton(appStr(R.string.review_entry), leadingIcon = Icons.Rounded.EventAvailable, onClick = {
-                        val d = payableDays.trim().toIntOrNull()
-                        if (d == null || d < 0 || accounted > snapshot.activePeriod.totalDays) {
-                            feedbackBanner = "Enter payable days. Total accounted days cannot exceed ${snapshot.activePeriod.totalDays}." to TagTone.BLOCKED
-                        } else {
-                            feedbackBanner = null
-                            showReviewSheet = true
-                        }
-                    })
-                }
             }
-
-            if (feedbackBanner != null) {
-                StatusNoteBanner(feedbackBanner!!.first, feedbackBanner!!.second)
             }
+            FloatingFeedbackBanner(
+                banner = feedbackBanner,
+                onDismiss = { feedbackBanner = null },
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
         }
     }
 
@@ -698,7 +875,6 @@ fun PayrollInputsScreen(
                     if (extraDeduction.isNotBlank()) KeyValueRow(appStr(R.string.section_deductions), "₹$extraDeduction")
                 }
                 TactileButton(appStr(R.string.confirm_and_save), leadingIcon = Icons.Rounded.Check, onClick = {
-                    val src = if (activeTab == 2) InputSourceMethod.BUILT_IN_INPUT else InputSourceMethod.MANUAL
                     viewModel.saveInput(
                         employeeId = selectedEmp.employeeId,
                         payableDays = payableDays,
@@ -708,7 +884,7 @@ fun PayrollInputsScreen(
                         extraAllowance = extraAllowance,
                         extraDeduction = extraDeduction,
                         reasonNote = reasonNote,
-                        sourceMethod = src
+                        sourceMethod = InputSourceMethod.MANUAL
                     ) { res ->
                         showReviewSheet = false
                         feedbackBanner = when (res) {
@@ -874,7 +1050,10 @@ fun NewPayrollRunScreen(
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(appStr(R.string.prefill_attendance_title), style = PayStripTypography.Body, fontWeight = FontWeight.SemiBold, color = colors.ink)
                         Text(
-                            appStr(R.string.prefill_attendance_sub, selectedYm.lengthOfMonth()),
+                            localizedText(
+                                "Auto-syncs attendance calendar marks when available, else fills ${selectedYm.lengthOfMonth()} baseline days.",
+                                "જો હાજરી કેલેન્ડર નોંધ ઉપલધ હોય તો આપમેળે સિંક થશે, નહીંતર ${selectedYm.lengthOfMonth()} બેઝલાઇન દિવસો ભરાશે."
+                            ),
                             style = PayStripTypography.Caption,
                             color = colors.muted
                         )
@@ -904,14 +1083,18 @@ fun CalculationPreviewScreen(
     onOpenSettings: () -> Unit,
     onOpenExceptions: () -> Unit,
     onOpenInputs: () -> Unit,
-    onSentToApproval: () -> Unit
+    onOpenEmployeeDetail: (String) -> Unit,
+    onOpenFinalize: () -> Unit
 ) {
     val colors = LocalPayStripColors.current
     val summary = snapshot.activeSummary
     val includePaise = snapshot.rules.roundingMode == RoundingModeSetting.EXACT_PAISE
+    val activeRolePerms = snapshot.rolePermissions[snapshot.currentUser?.activeRole ?: UserRole.OPERATOR].orEmpty()
+    val canInput = Permission.ENTER_MANUAL_INPUTS in activeRolePerms ||
+        Permission.IMPORT_FILES in activeRolePerms ||
+        Permission.EDIT_ATTENDANCE_INPUTS in activeRolePerms
+    val canFinalize = Permission.FINALIZE_LOCK_PAYROLL in activeRolePerms
     var activeTab by remember { mutableIntStateOf(0) }
-    var selectedEmp by remember { mutableStateOf<EmployeeCalculationResult?>(null) }
-    var banner by remember { mutableStateOf<Pair<String, TagTone>?>(null) }
     val included = remember(summary) { summary.employeeResults.filter { it.readiness == EmployeeReadiness.READY } }
     val maxDept = remember(summary) { summary.departmentTotals.maxOfOrNull { it.netPayable.toFloat() }?.coerceAtLeast(1f) ?: 1f }
 
@@ -928,22 +1111,24 @@ fun CalculationPreviewScreen(
             )
         },
         bottomBar = {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).navigationBarsPadding(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                TactileButton(appStr(R.string.edit_inputs), style = TactileButtonStyle.SECONDARY, modifier = Modifier.weight(1f), onClick = onOpenInputs)
-                TactileButton(appStr(R.string.send_to_approval), modifier = Modifier.weight(1f), onClick = {
-                    viewModel.submitForApproval { res ->
-                        when (res) {
-                            is ActionResult.Success -> {
-                                banner = res.message to TagTone.READY
-                                onSentToApproval()
-                            }
-                            is ActionResult.Failure -> banner = res.message to TagTone.BLOCKED
-                        }
+            if (canInput || canFinalize) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).navigationBarsPadding(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (canInput) {
+                        TactileButton(appStr(R.string.edit_inputs), style = TactileButtonStyle.SECONDARY, modifier = Modifier.weight(1f), onClick = onOpenInputs)
                     }
-                })
+                    if (canFinalize) {
+                        TactileButton(
+                            text = localizedText("Approve & Lock", "મંજૂર અને લોક"),
+                            style = if (summary.state == PayrollRunState.FINALIZED_LOCKED) TactileButtonStyle.SECONDARY else TactileButtonStyle.DANGER,
+                            leadingIcon = Icons.Rounded.Lock,
+                            modifier = Modifier.weight(1f),
+                            onClick = onOpenFinalize
+                        )
+                    }
+                }
             }
         }
     ) { padding ->
@@ -960,8 +1145,6 @@ fun CalculationPreviewScreen(
                 selectedIndex = activeTab,
                 onSelect = { activeTab = it }
             )
-
-            if (banner != null) StatusNoteBanner(banner!!.first, banner!!.second)
 
             if (activeTab == 0) {
                 ClipboardChartCard {
@@ -1017,7 +1200,7 @@ fun CalculationPreviewScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable(role = Role.Button) { selectedEmp = res }
+                                .clickable(role = Role.Button) { onOpenEmployeeDetail(res.employee.employeeId) }
                                 .padding(vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -1034,28 +1217,6 @@ fun CalculationPreviewScreen(
                         }
                     }
                 }
-            }
-        }
-    }
-
-    if (selectedEmp != null) {
-        val sel = selectedEmp!!
-        ModalBottomSheet(onDismissRequest = { selectedEmp = null }, containerColor = colors.card) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(sel.employee.fullName, style = PayStripTypography.PageTitle, color = colors.ink)
-                Text("${sel.employee.designation}, ${sel.employee.employeeId}", style = PayStripTypography.Body, color = colors.muted)
-                SectionBox {
-                    KeyValueRow("Recurring gross", MoneyFormatter.formatInr(sel.recurringGross, includePaise), showTopDivider = false)
-                    KeyValueRow("Overtime", MoneyFormatter.formatInr(sel.overtimeEarnings, includePaise))
-                    KeyValueRow("Gross this period", MoneyFormatter.formatInr(sel.grossEarnings, includePaise))
-                    KeyValueRow("Deductions", MoneyFormatter.formatInr(sel.totalDeductions, includePaise))
-                    KeyValueRow("Net", MoneyFormatter.formatInr(sel.netPayable, includePaise))
-                }
-                TactileButton("Close", style = TactileButtonStyle.SECONDARY, onClick = { selectedEmp = null })
-                Spacer(Modifier.height(8.dp))
             }
         }
     }

@@ -67,7 +67,6 @@ fun LoginScreen(
 
     val quickAccounts = listOf(
         UserRole.OPERATOR.localizedLabel() to "HSP-1001",
-        UserRole.APPROVER.localizedLabel() to "HSP-1004",
         localizedText("Multi-role", "મલ્ટી-રોલ") to "HSP-1027",
         UserRole.ADMIN.localizedLabel() to "HSP-1016",
         UserRole.EMPLOYEE.localizedLabel() to "HSP-1014"

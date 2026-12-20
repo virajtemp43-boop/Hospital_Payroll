@@ -203,8 +203,11 @@ fun EmployeesDirectoryScreen(
             }
         }
 
-        Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            TactileButton(appStr(R.string.add_employee), leadingIcon = Icons.Rounded.PersonAdd, onClick = onOpenAddEmployee)
+        val activePerms = snapshot.rolePermissions[snapshot.currentUser?.activeRole ?: UserRole.OPERATOR].orEmpty()
+        if (Permission.EDIT_EMPLOYEE_PAYROLL in activePerms) {
+            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                TactileButton(appStr(R.string.add_employee), leadingIcon = Icons.Rounded.PersonAdd, onClick = onOpenAddEmployee)
+            }
         }
     }
 
@@ -849,6 +852,50 @@ fun AddEmployeeScreen(
     val depts = Department.entries
     val cats = EmploymentCategory.entries
     val selectedDept = depts[deptIdx]
+    val selectedCat = cats[catIdx]
+
+    fun templateForDeptCategory(dept: Department, cat: EmploymentCategory): Pair<String, String> {
+        val dcRule = snapshot.deptCategorySalaries.firstOrNull {
+            it.departmentCode.equals(dept.defaultCode, ignoreCase = true) &&
+                (it.categoryName.equals(cat.displayName, ignoreCase = true) ||
+                    it.categoryName.contains(cat.displayName, ignoreCase = true))
+        }
+        val deptMaster = snapshot.departments.firstOrNull {
+            it.code.equals(dept.defaultCode, ignoreCase = true) ||
+                it.name.equals(dept.displayName, ignoreCase = true)
+        }
+        val catMaster = snapshot.categories.firstOrNull {
+            it.name.equals(cat.displayName, ignoreCase = true) ||
+                it.name.contains(cat.displayName, ignoreCase = true)
+        }
+        val pair = when {
+            dcRule != null -> dcRule.defaultBasicSalary to dcRule.defaultAllowances
+            deptMaster != null && deptMaster.defaultBasicSalary > java.math.BigDecimal.ZERO ->
+                deptMaster.defaultBasicSalary to deptMaster.defaultAllowances
+            catMaster != null && catMaster.defaultBasicSalary > java.math.BigDecimal.ZERO ->
+                catMaster.defaultBasicSalary to catMaster.defaultAllowances
+            else -> com.hospitalpayroll.paystrip.domain.seed.CityCareSeedData.defaultDeptCategorySalary(
+                dept.defaultCode,
+                cat.displayName
+            )
+        }
+        return pair.first.stripTrailingZeros().toPlainString() to pair.second.stripTrailingZeros().toPlainString()
+    }
+
+    var lastAutoBasic by remember { mutableStateOf("") }
+    var lastAutoAllowances by remember { mutableStateOf("") }
+
+    LaunchedEffect(deptIdx, catIdx, snapshot.departments, snapshot.categories, snapshot.deptCategorySalaries) {
+        val (defBasic, defAllow) = templateForDeptCategory(selectedDept, selectedCat)
+        if (basicPay.isBlank() || basicPay == lastAutoBasic) {
+            basicPay = defBasic
+        }
+        if (allowances.isBlank() || allowances == lastAutoAllowances) {
+            allowances = defAllow
+        }
+        lastAutoBasic = defBasic
+        lastAutoAllowances = defAllow
+    }
     val previewAvatar = remember(selectedDept, snapshot.employees) {
         snapshot.employees.firstOrNull { it.department == selectedDept }?.avatar
             ?: snapshot.employees.firstOrNull()?.avatar
@@ -896,40 +943,53 @@ fun AddEmployeeScreen(
             }
         }
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                StaffAvatarCanvas(previewAvatar, size = 72.dp)
-                Column {
-                    Text("Code: CC-${empId.trim().uppercase()}", style = PayStripTypography.Code, color = colors.primary)
-                    Text("Avatar & badge update with department. * Required", style = PayStripTypography.Caption, color = colors.muted)
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    StaffAvatarCanvas(previewAvatar, size = 72.dp)
+                    Column {
+                        Text("Code: CC-${empId.trim().uppercase()}", style = PayStripTypography.Code, color = colors.primary)
+                        Text("Avatar & badge update with department. * Required", style = PayStripTypography.Caption, color = colors.muted)
+                    }
                 }
+
+                CrossSectionHeader("Identity")
+                PayStripTextField("Full name *", fullName, { fullName = it; banner = null })
+                PayStripTextField("Employee ID *", empId, { empId = it; banner = null }, placeholder = "HSP-1049")
+                PayStripTextField("Email", email, { email = it }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+                PayStripTextField("Phone", phone, { phone = it }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
+
+                CrossSectionHeader("Job")
+                PayStripDropdownField("Department", selectedDept.displayName, depts.map { it.displayName }) { deptIdx = it }
+                PayStripTextField("Designation", designation, { designation = it }, placeholder = "Staff nurse")
+                PayStripDropdownField("Category", cats[catIdx].displayName, cats.map { it.displayName }) { catIdx = it }
+
+                CrossSectionHeader("Bank & Pay")
+                PayStripTextField("Bank account last 4 digits", bankLast4, { bankLast4 = it.take(4) }, placeholder = "7310", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                PayStripTextField("PAN (masked on record)", panRaw, { panRaw = it.take(10) }, placeholder = "ABCDE1234K")
+                Text(
+                    localizedText(
+                        "Auto-filled from ${selectedDept.displayName} • ${selectedCat.displayName} rule (editable anytime).",
+                        "${selectedDept.displayName} • ${selectedCat.displayName} નિયમ મુજબ પગાર આપમેળે ભરાયો છે (જરૂર હોય તો બદલો)."
+                    ),
+                    style = PayStripTypography.Caption,
+                    color = colors.primary
+                )
+                PayStripTextField("Basic salary per month, ₹ *", basicPay, { basicPay = it; banner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                PayStripTextField("Monthly allowances, ₹ (optional)", allowances, { allowances = it; banner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                Spacer(Modifier.height(24.dp))
             }
-
-            CrossSectionHeader("Identity")
-            PayStripTextField("Full name *", fullName, { fullName = it; banner = null })
-            PayStripTextField("Employee ID *", empId, { empId = it; banner = null }, placeholder = "HSP-1049")
-            PayStripTextField("Email", email, { email = it }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
-            PayStripTextField("Phone", phone, { phone = it }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
-
-            CrossSectionHeader("Job")
-            PayStripDropdownField("Department", selectedDept.displayName, depts.map { it.displayName }) { deptIdx = it }
-            PayStripTextField("Designation", designation, { designation = it }, placeholder = "Staff nurse")
-            PayStripDropdownField("Category", cats[catIdx].displayName, cats.map { it.displayName }) { catIdx = it }
-
-            CrossSectionHeader("Bank & Pay")
-            PayStripTextField("Bank account last 4 digits", bankLast4, { bankLast4 = it.take(4) }, placeholder = "7310", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-            PayStripTextField("PAN (masked on record)", panRaw, { panRaw = it.take(10) }, placeholder = "ABCDE1234K")
-            PayStripTextField("Basic salary per month, ₹ *", basicPay, { basicPay = it; banner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-            PayStripTextField("Monthly allowances, ₹ (optional)", allowances, { allowances = it; banner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-
-            if (banner != null) StatusNoteBanner(banner!!.first, banner!!.second)
+            FloatingFeedbackBanner(
+                banner = banner,
+                onDismiss = { banner = null },
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
         }
     }
 }

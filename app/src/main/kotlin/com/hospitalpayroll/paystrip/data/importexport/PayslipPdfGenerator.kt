@@ -171,6 +171,35 @@ object PayslipPdfGenerator {
         file
     }
 
+    fun exportInputTemplateCsv(
+        context: Context,
+        period: com.hospitalpayroll.paystrip.domain.model.PayPeriod,
+        employees: List<com.hospitalpayroll.paystrip.domain.model.EmployeePayrollProfile>,
+        existingInputs: Map<String, com.hospitalpayroll.paystrip.domain.model.PayrollInput>
+    ): Result<File> = runCatching {
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val file = File(dir, "PayStrip_Input_Template_${period.periodId}.csv")
+        val sb = StringBuilder()
+        sb.appendLine("Emp_ID,Name,Days,OT_Hrs,Unpaid_Leave")
+        employees.filter { !it.isArchived }.forEach { emp ->
+            val inp = existingInputs[emp.employeeId]
+            val days = inp?.payableDays ?: period.totalDays
+            val ot = inp?.overtimeHours ?: 0
+            val ul = inp?.unpaidLeaveDays ?: 0
+            sb.appendLine(
+                listOf(
+                    csvSafe(emp.employeeId),
+                    csvSafe(emp.fullName),
+                    days.toString(),
+                    ot.toString(),
+                    ul.toString()
+                ).joinToString(",")
+            )
+        }
+        file.writeText(sb.toString(), StandardCharsets.UTF_8)
+        file
+    }
+
     fun exportImportErrorCsv(
         context: Context,
         batchId: String,

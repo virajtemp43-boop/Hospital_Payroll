@@ -20,12 +20,50 @@ object CityCareSeedData {
         pfFlatAmount = MoneyFormatter.ofRupees(1800),
         ptFlatAmount = MoneyFormatter.ofRupees(200),
         overtimeHourlyRate = MoneyFormatter.ofRupees(300),
-        unpaidLeaveDailyRate = MoneyFormatter.ofRupees(1450),
         overtimeWarningThresholdHours = 40,
         roundingMode = RoundingModeSetting.NEAREST_RUPEE,
-        preparerMayApprove = false,
         supportedImportTypes = "CSV, XLSX"
     )
+
+    fun defaultDepartmentSalary(departmentCode: String): Pair<BigDecimal, BigDecimal> =
+        when (departmentCode.trim().uppercase()) {
+            "DOC" -> MoneyFormatter.ofRupees(55000) to MoneyFormatter.ofRupees(15000)
+            "NUR" -> MoneyFormatter.ofRupees(30000) to MoneyFormatter.ofRupees(9000)
+            "LAB" -> MoneyFormatter.ofRupees(28000) to MoneyFormatter.ofRupees(8000)
+            "PHA" -> MoneyFormatter.ofRupees(29000) to MoneyFormatter.ofRupees(8500)
+            "ADM" -> MoneyFormatter.ofRupees(26000) to MoneyFormatter.ofRupees(7500)
+            "SUP" -> MoneyFormatter.ofRupees(16000) to MoneyFormatter.ofRupees(4000)
+            else -> MoneyFormatter.ofRupees(28000) to MoneyFormatter.ofRupees(8000)
+        }
+
+    fun defaultCategorySalary(categoryName: String): Pair<BigDecimal, BigDecimal> =
+        when (categoryName.trim().lowercase()) {
+            "permanent" -> MoneyFormatter.ofRupees(32000) to MoneyFormatter.ofRupees(10000)
+            "contract" -> MoneyFormatter.ofRupees(22000) to MoneyFormatter.ofRupees(6000)
+            "part-time" -> MoneyFormatter.ofRupees(16000) to MoneyFormatter.ofRupees(4000)
+            "temporary" -> MoneyFormatter.ofRupees(18000) to MoneyFormatter.ofRupees(5000)
+            "daily-wage" -> MoneyFormatter.ofRupees(14000) to MoneyFormatter.ofRupees(3000)
+            "visiting, per shift" -> MoneyFormatter.ofRupees(45000) to MoneyFormatter.ofRupees(10000)
+            else -> MoneyFormatter.ofRupees(24000) to MoneyFormatter.ofRupees(6000)
+        }
+
+    fun defaultDeptCategorySalary(departmentCode: String, categoryName: String): Pair<BigDecimal, BigDecimal> {
+        val (baseB, baseA) = defaultDepartmentSalary(departmentCode)
+        val factor = when (categoryName.trim().lowercase()) {
+            "permanent" -> 1.00
+            "contract" -> 0.78
+            "part-time" -> 0.55
+            "temporary" -> 0.65
+            "daily-wage" -> 0.48
+            "visiting, per shift" -> 1.30
+            else -> 0.85
+        }
+        fun round500(v: Double): BigDecimal {
+            val rounded = ((v / 500.0).let { kotlin.math.round(it) } * 500.0).toLong().coerceAtLeast(1000L)
+            return MoneyFormatter.ofRupees(rounded)
+        }
+        return round500(baseB.toDouble() * factor) to round500(baseA.toDouble() * factor)
+    }
 
     val novemberPeriod = PayPeriod(
         periodId = "2026-11",
@@ -72,9 +110,9 @@ object CityCareSeedData {
         state = PayrollRunState.FINALIZED_LOCKED,
         preparedById = "USR-OP-01",
         preparedByName = "Asha Desai",
-        approvedById = "USR-AP-01",
-        approvedByName = "Kiran Mehta",
-        finalizedByName = "Kiran Mehta",
+        approvedById = "USR-OP-01",
+        approvedByName = "Asha Desai",
+        finalizedByName = "Asha Desai",
         finalizedAt = LocalDateTime.of(2026, 11, 29, 17, 10),
         auditRef = "PS-2611-FIN-01",
         returnReason = null,
@@ -2393,7 +2431,7 @@ object CityCareSeedData {
         return listOf(
             UserAccount("USR-EM-01", "HSP-1014", "Meera Shah", UserRole.EMPLOYEE, "Pixel 7a", false, meeraAvatar),
             UserAccount("USR-OP-01", "HSP-1001", "Asha Desai", UserRole.OPERATOR, "Galaxy A54", false, ashaAvatar),
-            UserAccount("USR-AP-01", "HSP-1004", "Kiran Mehta", UserRole.APPROVER, "OnePlus 12R", false, kiranAvatar),
+            UserAccount("USR-AP-01", "HSP-1004", "Kiran Mehta", UserRole.OPERATOR, "OnePlus 12R", false, kiranAvatar),
             UserAccount("USR-AD-01", "HSP-1016", "Priya Nair", UserRole.ADMIN, "Pixel 8", false, priyaAvatar)
         )
     }
@@ -2406,9 +2444,10 @@ object CityCareSeedData {
         val gross = emp.recurringGross.add(otPay)
         val pf = defaultRules.pfFlatAmount
         val pt = defaultRules.ptFlatAmount
-        val leaveDed = defaultRules.unpaidLeaveDailyRate.multiply(BigDecimal.valueOf(leaveDays.toLong()))
+        val dailyRate = emp.recurringGross.divide(BigDecimal.valueOf(novemberPeriod.totalDays.toLong()), 6, java.math.RoundingMode.HALF_UP)
+        val leaveDed = MoneyFormatter.applyRounding(dailyRate.multiply(BigDecimal.valueOf(leaveDays.toLong())), defaultRules.roundingMode)
         val totalDed = pf.add(pt).add(leaveDed)
-        val net = gross.subtract(totalDed)
+        val net = gross.subtract(totalDed).max(MoneyFormatter.ZERO)
         PayslipRecord(
             id = "PS-2026-11-${emp.employeeId}",
             employeeId = emp.employeeId,
@@ -2440,15 +2479,19 @@ object CityCareSeedData {
 
     fun meeraOlderPayslips(): List<PayslipRecord> {
         val meera = employees.first { it.employeeId == "HSP-1014" }
-        return listOf("2026-10" to "October 2026", "2026-09" to "September 2026").mapIndexed { idx, (pid, label) ->
+        return listOf(
+            Triple("2026-10", "October 2026", 31L),
+            Triple("2026-09", "September 2026", 30L)
+        ).mapIndexed { idx, (pid, label, totalDays) ->
             val basic = meera.basicSalary
             val allow = meera.allowances
             val gross = basic.add(allow)
             val pf = defaultRules.pfFlatAmount
             val pt = defaultRules.ptFlatAmount
-            val leaveDed = defaultRules.unpaidLeaveDailyRate
+            val dailyRate = gross.divide(BigDecimal.valueOf(totalDays), 6, java.math.RoundingMode.HALF_UP)
+            val leaveDed = MoneyFormatter.applyRounding(dailyRate, defaultRules.roundingMode)
             val totalDed = pf.add(pt).add(leaveDed)
-            val net = gross.subtract(totalDed) // 41500 - 3450 = 38050
+            val net = gross.subtract(totalDed)
             PayslipRecord(
                 id = "PS-$pid-HSP-1014",
                 employeeId = meera.employeeId,
@@ -2560,14 +2603,14 @@ object CityCareSeedData {
             ),
             AuditEventRecord(
                 id = "AUD-003",
-                actorName = "Kiran Mehta",
-                actionTitle = "Approved payroll",
-                timestampLabel = "28 Nov 2026, 16:40",
+                actorName = "Asha Desai",
+                actionTitle = "Finalized & locked payroll",
+                timestampLabel = "29 Nov 2026, 17:10",
                 periodLabel = "November 2026",
-                referenceId = "PS-2611-APR",
+                referenceId = "PS-2611-FIN-01",
                 category = AuditCategory.PAYROLL,
-                detailNote = "Approved November 2026 run for 48 employees",
-                avatar = byId.getValue("HSP-1004").avatar
+                detailNote = "Finalized November 2026 run for 48 employees",
+                avatar = byId.getValue("HSP-1001").avatar
             ),
             AuditEventRecord(
                 id = "AUD-002",
@@ -2602,7 +2645,8 @@ object CityCareSeedData {
             statusTag = "Blocked",
             isActionNeeded = true,
             isRead = false,
-            targetRoute = "exceptions"
+            targetRoute = "exceptions",
+            audienceTarget = "Operators"
         ),
         AppNoticeRecord(
             id = "NTC-02",
@@ -2611,7 +2655,8 @@ object CityCareSeedData {
             statusTag = "Pending",
             isActionNeeded = true,
             isRead = false,
-            targetRoute = "preview"
+            targetRoute = "preview",
+            audienceTarget = "Operators"
         ),
         AppNoticeRecord(
             id = "NTC-03",
@@ -2620,7 +2665,8 @@ object CityCareSeedData {
             statusTag = null,
             isActionNeeded = true,
             isRead = false,
-            targetRoute = "users"
+            targetRoute = "users",
+            audienceTarget = "Admins"
         ),
         AppNoticeRecord(
             id = "NTC-04",
@@ -2629,7 +2675,8 @@ object CityCareSeedData {
             statusTag = null,
             isActionNeeded = false,
             isRead = false,
-            targetRoute = "my_payslips"
+            targetRoute = "my_payslips",
+            audienceTarget = "All employees"
         )
     )
 }

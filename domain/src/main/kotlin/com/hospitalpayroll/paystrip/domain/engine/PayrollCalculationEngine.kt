@@ -126,11 +126,17 @@ object PayrollCalculationEngine {
         val pfDeduction = if (hasTaxableGross) MoneyFormatter.applyRounding(rules.pfFlatAmount, rules.roundingMode) else MoneyFormatter.ZERO
         val ptDeduction = if (hasTaxableGross) MoneyFormatter.applyRounding(rules.ptFlatAmount, rules.roundingMode) else MoneyFormatter.ZERO
 
-        val leaveRaw = if (prorateByPayableDays) {
+        val dailySalaryRate = employee.recurringGross.divide(
+            BigDecimal.valueOf(period.totalDays.toLong().coerceAtLeast(1L)),
+            6,
+            java.math.RoundingMode.HALF_UP
+        )
+        val roundedDailySalaryRate = MoneyFormatter.applyRounding(dailySalaryRate, rules.roundingMode)
+        val leaveRaw = if (prorateByPayableDays || unpaidLeaveDays <= 0) {
             // When recurring pay is already prorated by payableDays, do not double-deduct unpaid leave days.
             MoneyFormatter.ZERO
         } else {
-            rules.unpaidLeaveDailyRate.multiply(BigDecimal.valueOf(unpaidLeaveDays.toLong()))
+            dailySalaryRate.multiply(BigDecimal.valueOf(unpaidLeaveDays.toLong()))
         }
         val unpaidLeaveDeduction = MoneyFormatter.applyRounding(leaveRaw, rules.roundingMode)
         val otherDedRounded = MoneyFormatter.applyRounding(extraDeduction, rules.roundingMode)
@@ -233,8 +239,8 @@ object PayrollCalculationEngine {
                         label = "Unpaid leave, $unpaidLeaveDays day${if (unpaidLeaveDays == 1) "" else "s"}",
                         componentType = ComponentType.LEAVE_DEDUCTION,
                         amount = unpaidLeaveDeduction,
-                        formulaDescription = "$unpaidLeaveDays day(s) × ${MoneyFormatter.formatInr(rules.unpaidLeaveDailyRate)}/day",
-                        rate = rules.unpaidLeaveDailyRate,
+                        formulaDescription = "$unpaidLeaveDays day(s) × ${MoneyFormatter.formatInr(roundedDailySalaryRate)}/day (${MoneyFormatter.formatInr(employee.recurringGross)} ÷ ${period.totalDays})",
+                        rate = roundedDailySalaryRate,
                         quantity = BigDecimal.valueOf(unpaidLeaveDays.toLong()),
                         policyVersion = rules.version,
                         sourceReference = sourceRef
@@ -346,16 +352,16 @@ object PayrollCalculationEngine {
         if (input.overtimeRequiresApproval) {
             return ReadinessAssessment(
                 readiness = EmployeeReadiness.PENDING,
-                reason = "Overtime awaiting approval",
-                resolverRole = "Approver",
+                reason = "Overtime awaiting verification",
+                resolverRole = "Payroll operator",
                 source = "Manual entry"
             )
         }
         if (input.unpaidLeaveRequiresApproval) {
             return ReadinessAssessment(
                 readiness = EmployeeReadiness.PENDING,
-                reason = "Unpaid leave awaiting approval",
-                resolverRole = "Approver",
+                reason = "Unpaid leave awaiting verification",
+                resolverRole = "Payroll operator",
                 source = "Manual entry"
             )
         }
@@ -398,10 +404,10 @@ object PayrollCalculationEngine {
         CalculationAuditFinding(
             area = "Unpaid-leave deduction",
             codeInspected = "PayrollCalculationEngine.calculateEmployee",
-            testCaseSummary = "Zero-gross guard & non-double-counting under prorated runs",
+            testCaseSummary = "Dynamic per-day rate ((Basic + Allowances) ÷ month days), zero-gross guard & non-double-counting",
             status = AuditFindingStatus.FIXED,
-            defectOrUncertainty = "Flat statutory PF/PT could apply on zero-gross records and unpaid leave could double-count with proration.",
-            resolution = "Skipped statutory PF/PT when gross == ₹0 and disabled unpaid-leave daily deduction when prorateByPayableDays=true."
+            defectOrUncertainty = "Static flat rate unfairly penalized lower-paid staff regardless of salary or month length.",
+            resolution = "Replaced flat rate with per-employee daily rate ((Basic + Allowances) ÷ Period Total Days) and kept prorateByPayableDays non-double-counting guard."
         ),
         CalculationAuditFinding(
             area = "Rounding",

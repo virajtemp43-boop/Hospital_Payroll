@@ -137,8 +137,20 @@ class DepartmentRealm : RealmObject {
     var active: Boolean = true
     var bgHex: Long = 0xFFCDEBE7
     var accentHex: Long = 0xFF0B7A75
+    var defaultBasicPlain: String = "28000"
+    var defaultAllowancesPlain: String = "8000"
 
-    fun toDomain() = DepartmentMaster(id, code, name, description, active, bgHex, accentHex)
+    fun toDomain() = DepartmentMaster(
+        id = id,
+        code = code,
+        name = name,
+        description = description,
+        active = active,
+        bgHex = bgHex,
+        accentHex = accentHex,
+        defaultBasicSalary = BigDecimal(defaultBasicPlain.ifBlank { "28000" }),
+        defaultAllowances = BigDecimal(defaultAllowancesPlain.ifBlank { "8000" })
+    )
 }
 
 class DesignationRealm : RealmObject {
@@ -154,8 +166,37 @@ class EmploymentCategoryRealm : RealmObject {
     @PrimaryKey var id: String = ""
     var name: String = ""
     var active: Boolean = true
+    var defaultBasicPlain: String = "24000"
+    var defaultAllowancesPlain: String = "6000"
 
-    fun toDomain() = CategoryMaster(id, name, active)
+    fun toDomain() = CategoryMaster(
+        id = id,
+        name = name,
+        active = active,
+        defaultBasicSalary = BigDecimal(defaultBasicPlain.ifBlank { "24000" }),
+        defaultAllowances = BigDecimal(defaultAllowancesPlain.ifBlank { "6000" })
+    )
+}
+
+class DepartmentCategorySalaryRealm : RealmObject {
+    @PrimaryKey var id: String = "" // "$departmentCode|$categoryName"
+    var departmentCode: String = ""
+    var categoryName: String = ""
+    var defaultBasicPlain: String = "28000"
+    var defaultAllowancesPlain: String = "8000"
+
+    fun toDomain() = DepartmentCategorySalaryMaster(
+        id = id,
+        departmentCode = departmentCode,
+        categoryName = categoryName,
+        defaultBasicSalary = BigDecimal(defaultBasicPlain.ifBlank { "28000" }),
+        defaultAllowances = BigDecimal(defaultAllowancesPlain.ifBlank { "8000" })
+    )
+}
+
+class RolePermissionRealm : RealmObject {
+    @PrimaryKey var roleName: String = ""
+    var permissionsCsv: String = ""
 }
 
 class SalaryRevisionRealm : RealmObject {
@@ -238,12 +279,10 @@ class PayrollRunRealm : RealmObject {
     var auditRef: String? = null
     var returnReason: String? = null
     var ruleVersion: String = ""
-    var reviewedEmployeeIdsCsv: String = ""
     var flaggedNotesEncoded: String = "" // empId::reason||empId2::reason2
     var contributorIdsCsv: String = ""
 
     fun toDomain(): PayrollRunRecord {
-        val reviewed = reviewedEmployeeIdsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         val flagged = flaggedNotesEncoded.split("||")
             .mapNotNull { entry ->
                 val parts = entry.split("::", limit = 2)
@@ -253,7 +292,7 @@ class PayrollRunRealm : RealmObject {
         return PayrollRunRecord(
             runId = runId,
             periodId = periodId,
-            state = PayrollRunState.valueOf(stateName),
+            state = runCatching { PayrollRunState.valueOf(stateName) }.getOrDefault(PayrollRunState.CALCULATED),
             preparedById = preparedById,
             preparedByName = preparedByName,
             approvedById = approvedById,
@@ -263,7 +302,6 @@ class PayrollRunRealm : RealmObject {
             auditRef = auditRef,
             returnReason = returnReason,
             ruleVersion = ruleVersion,
-            reviewedEmployeeIds = reviewed,
             flaggedEmployees = flagged,
             contributorIds = contributors
         )
@@ -286,7 +324,6 @@ class PayrollRunRealm : RealmObject {
             auditRef = r.auditRef
             returnReason = r.returnReason
             ruleVersion = r.ruleVersion
-            reviewedEmployeeIdsCsv = r.reviewedEmployeeIds.joinToString(",")
             flaggedNotesEncoded = encodeFlags(r.flaggedEmployees)
             contributorIdsCsv = r.contributorIds.joinToString(",")
         }
@@ -651,10 +688,8 @@ class ComplianceRuleRealm : RealmObject {
     var pfFlatPlain: String = "1800"
     var ptFlatPlain: String = "200"
     var overtimeHourlyPlain: String = "300"
-    var unpaidLeaveDailyPlain: String = "1450"
     var overtimeWarningThresholdHours: Int = 40
     var roundingModeName: String = ""
-    var preparerMayApprove: Boolean = false
     var supportedImportTypes: String = ""
     var recognitionEnabled: Boolean = true
     var recognitionRankingsEnabled: Boolean = false
@@ -667,10 +702,8 @@ class ComplianceRuleRealm : RealmObject {
         pfFlatAmount = BigDecimal(pfFlatPlain),
         ptFlatAmount = BigDecimal(ptFlatPlain),
         overtimeHourlyRate = BigDecimal(overtimeHourlyPlain),
-        unpaidLeaveDailyRate = BigDecimal(unpaidLeaveDailyPlain),
         overtimeWarningThresholdHours = overtimeWarningThresholdHours,
         roundingMode = RoundingModeSetting.valueOf(roundingModeName),
-        preparerMayApprove = preparerMayApprove,
         supportedImportTypes = supportedImportTypes,
         recognitionEnabled = recognitionEnabled,
         recognitionRankingsEnabled = recognitionRankingsEnabled
@@ -685,10 +718,8 @@ class ComplianceRuleRealm : RealmObject {
             pfFlatPlain = r.pfFlatAmount.toPlainString()
             ptFlatPlain = r.ptFlatAmount.toPlainString()
             overtimeHourlyPlain = r.overtimeHourlyRate.toPlainString()
-            unpaidLeaveDailyPlain = r.unpaidLeaveDailyRate.toPlainString()
             overtimeWarningThresholdHours = r.overtimeWarningThresholdHours
             roundingModeName = r.roundingMode.name
-            preparerMayApprove = r.preparerMayApprove
             supportedImportTypes = r.supportedImportTypes
             recognitionEnabled = r.recognitionEnabled
             recognitionRankingsEnabled = r.recognitionRankingsEnabled

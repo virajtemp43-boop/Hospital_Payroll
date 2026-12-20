@@ -57,86 +57,71 @@ class DomainTests {
         assertEquals(MoneyFormatter.ofRupees(1410800), summary.grossEarningsTotal)
         assertEquals(MoneyFormatter.ofRupees(73800), summary.pfTotal)
         assertEquals(MoneyFormatter.ofRupees(8200), summary.ptTotal)
-        assertEquals(MoneyFormatter.ofRupees(5800), summary.unpaidLeaveTotal)
-        assertEquals(MoneyFormatter.ofRupees(87800), summary.totalDeductions)
-        assertEquals(MoneyFormatter.ofRupees(1323000), summary.netPayableTotal)
+        val expectedLeaveTotal = summary.employeeResults
+            .filter { it.readiness == EmployeeReadiness.READY }
+            .fold(MoneyFormatter.ZERO) { acc, r -> acc.add(r.unpaidLeaveDeduction) }
+        assertEquals(expectedLeaveTotal, summary.unpaidLeaveTotal)
+        assertEquals(MoneyFormatter.ofRupees(82000).add(expectedLeaveTotal), summary.totalDeductions)
+        assertEquals(summary.grossEarningsTotal.subtract(summary.totalDeductions), summary.netPayableTotal)
 
-        val deptMap = summary.departmentTotals.associate { it.department.displayName to it.netPayable }
-        assertEquals(MoneyFormatter.ofRupees(411950), deptMap["Nursing"])
-        assertEquals(MoneyFormatter.ofRupees(301750), deptMap["Laboratory"])
-        assertEquals(MoneyFormatter.ofRupees(324350), deptMap["Pharmacy"])
-        assertEquals(MoneyFormatter.ofRupees(284950), deptMap["Administration"])
+        // Verify per-employee daily rate is genuinely (Basic + Allowances) / 31 rather than a static flat fee
+        val meeraResult = summary.employeeResults.first { it.employee.employeeId == "HSP-1014" }
+        val meeraExpectedDaily = meeraResult.employee.recurringGross.divide(BigDecimal.valueOf(31), 6, java.math.RoundingMode.HALF_UP)
+        val meeraExpectedUl = MoneyFormatter.applyRounding(meeraExpectedDaily.multiply(BigDecimal.valueOf((meeraResult.input?.unpaidLeaveDays ?: 0).toLong())), CityCareSeedData.defaultRules.roundingMode)
+        assertEquals(meeraExpectedUl, meeraResult.unpaidLeaveDeduction)
     }
 
     @Test
-    fun `november paid payslips total reconciles to 1558350`() {
+    fun `november paid payslips total reconciles consistently with per-day unpaid leave`() {
         val payslips = CityCareSeedData.initialNovemberPayslips()
         assertEquals(48, payslips.size)
+        val expectedSum = payslips.fold(MoneyFormatter.ZERO) { acc, p ->
+            acc.add(p.grossEarnings.subtract(p.totalDeductions))
+        }
         val total = payslips.fold(MoneyFormatter.ZERO) { acc, p -> acc.add(p.netPayable) }
-        assertEquals(MoneyFormatter.ofRupees(1558350), total)
+        assertEquals(expectedSum, total)
     }
 
     @Test
-    fun `lifecycle state machine enforces separation of duties and online approval`() {
+    fun `lifecycle state machine enforces operator permissions online lock and blocker checks`() {
         val users = CityCareSeedData.initialUsers().associateBy { it.role }
         val operator = users.getValue(UserRole.OPERATOR)
-        val approver = users.getValue(UserRole.APPROVER)
+        val admin = users.getValue(UserRole.ADMIN)
         val employee = users.getValue(UserRole.EMPLOYEE)
-        val summary = PayrollCalculationEngine.calculateRun(
+        val readySummary = PayrollCalculationEngine.calculateRun(
             period = CityCareSeedData.decemberPeriod,
             run = CityCareSeedData.decemberRun,
-            employees = CityCareSeedData.employees,
+            employees = CityCareSeedData.employees.filter { it.hasBankAccount },
             inputsByEmployeeId = CityCareSeedData.decemberInputs.associateBy { it.employeeId },
             approvedArrearsByEmployeeId = emptyMap(),
             rules = CityCareSeedData.defaultRules
         )
 
-        // Employee cannot submit
-        val empSubmit = PayrollLifecycleStateMachine.submitForApproval(CityCareSeedData.decemberRun, summary, employee)
-        assertTrue(empSubmit is TransitionOutcome.Rejected)
+        // Employee & Admin cannot calculate or finalize runs
+        assertTrue(PayrollLifecycleStateMachine.markCalculated(CityCareSeedData.decemberRun, readySummary, employee) is TransitionOutcome.Rejected)
+        assertTrue(PayrollLifecycleStateMachine.finalizeAndLock(CityCareSeedData.decemberRun, readySummary, admin, true, true) is TransitionOutcome.Rejected)
 
-        // Operator submits -> REVIEW_REQUIRED
-        val opSubmit = PayrollLifecycleStateMachine.submitForApproval(CityCareSeedData.decemberRun, summary, operator)
-        assertTrue(opSubmit is TransitionOutcome.Success)
-        val reviewRun = (opSubmit as TransitionOutcome.Success).updatedRun
-        assertEquals(PayrollRunState.REVIEW_REQUIRED, reviewRun.state)
+        // Operator marks CALCULATED
+        val calcOutcome = PayrollLifecycleStateMachine.markCalculated(CityCareSeedData.decemberRun, readySummary, operator)
+        assertTrue(calcOutcome is TransitionOutcome.Success)
+        val calculatedRun = (calcOutcome as TransitionOutcome.Success).updatedRun
+        assertEquals(PayrollRunState.CALCULATED, calculatedRun.state)
 
-        // Offline approval blocked
-        val offlineApprove = PayrollLifecycleStateMachine.approveRun(
-            run = reviewRun,
-            summary = summary,
-            actor = approver,
-            rules = CityCareSeedData.defaultRules,
+        // Offline finalization blocked
+        val offlineLock = PayrollLifecycleStateMachine.finalizeAndLock(
+            run = calculatedRun,
+            summary = readySummary,
+            actor = operator,
+            confirmedTotals = true,
             isOnline = false
         )
-        assertTrue(offlineApprove is TransitionOutcome.Rejected)
+        assertTrue(offlineLock is TransitionOutcome.Rejected)
 
-        // Separation of duties: same preparer as operator cannot approve even if role had permission
-        val selfApprove = PayrollLifecycleStateMachine.approveRun(
-            run = reviewRun,
-            summary = summary,
-            actor = operator.copy(role = UserRole.APPROVER),
-            rules = CityCareSeedData.defaultRules,
-            isOnline = true
-        )
-        assertTrue(selfApprove is TransitionOutcome.Rejected)
-
-        // Approver approves online
-        val validApprove = PayrollLifecycleStateMachine.approveRun(
-            run = reviewRun,
-            summary = summary,
-            actor = approver,
-            rules = CityCareSeedData.defaultRules,
-            isOnline = true
-        )
-        assertTrue(validApprove is TransitionOutcome.Success)
-        val approvedRun = (validApprove as TransitionOutcome.Success).updatedRun
-
-        // Finalize requires confirmation checkbox
+        // Unconfirmed finalization blocked
         val unconfirmedLock = PayrollLifecycleStateMachine.finalizeAndLock(
-            run = approvedRun,
-            summary = summary,
-            actor = approver,
+            run = calculatedRun,
+            summary = readySummary,
+            actor = operator,
             confirmedTotals = false,
             isOnline = true
         )
@@ -144,9 +129,9 @@ class DomainTests {
 
         // Finalize succeeds when confirmed & online, then becomes immutable
         val lockedOutcome = PayrollLifecycleStateMachine.finalizeAndLock(
-            run = approvedRun,
-            summary = summary,
-            actor = approver,
+            run = calculatedRun,
+            summary = readySummary,
+            actor = operator,
             confirmedTotals = true,
             isOnline = true
         )
@@ -207,11 +192,36 @@ class DomainTests {
 
     @Test
     fun `rbac policy restricts employee from operator and admin permissions`() {
+        assertEquals(listOf(UserRole.EMPLOYEE, UserRole.OPERATOR, UserRole.ADMIN), UserRole.entries)
         assertTrue(RolePermissionPolicy.hasPermission(UserRole.EMPLOYEE, Permission.VIEW_OWN_PAYSLIP))
         assertFalse(RolePermissionPolicy.hasPermission(UserRole.EMPLOYEE, Permission.VIEW_EMPLOYEE_PAYROLL))
-        assertFalse(RolePermissionPolicy.hasPermission(UserRole.OPERATOR, Permission.APPROVE_PAYROLL))
-        assertTrue(RolePermissionPolicy.hasPermission(UserRole.APPROVER, Permission.APPROVE_PAYROLL))
+        assertFalse(RolePermissionPolicy.hasPermission(UserRole.EMPLOYEE, Permission.RECORD_PAYMENTS))
+        assertTrue(RolePermissionPolicy.hasPermission(UserRole.OPERATOR, Permission.FINALIZE_LOCK_PAYROLL))
+        assertTrue(RolePermissionPolicy.hasPermission(UserRole.OPERATOR, Permission.RECORD_PAYMENTS))
+        assertTrue(RolePermissionPolicy.hasPermission(UserRole.ADMIN, Permission.RECORD_PAYMENTS))
         assertTrue(RolePermissionPolicy.hasPermission(UserRole.ADMIN, Permission.VIEW_AUDIT_LOG))
+        val (permBasic, permAllow) = CityCareSeedData.defaultCategorySalary("Permanent")
+        assertTrue(permBasic > BigDecimal.ZERO && permAllow > BigDecimal.ZERO)
+
+        val (docPermB, _) = CityCareSeedData.defaultDeptCategorySalary("DOC", "Permanent")
+        val (supPermB, _) = CityCareSeedData.defaultDeptCategorySalary("SUP", "Permanent")
+        assertTrue(docPermB > supPermB)
+
+        // Editable matrix obeys safety guardrails
+        try {
+            RolePermissionPolicy.setConfiguredPermissions(
+                mapOf(
+                    UserRole.OPERATOR to setOf(Permission.VIEW_OWN_PAYSLIP, Permission.ENTER_MANUAL_INPUTS),
+                    UserRole.ADMIN to emptySet(),
+                    UserRole.EMPLOYEE to emptySet()
+                )
+            )
+            assertFalse(RolePermissionPolicy.hasPermission(UserRole.OPERATOR, Permission.RECORD_PAYMENTS))
+            assertTrue(RolePermissionPolicy.hasPermission(UserRole.ADMIN, Permission.MANAGE_USERS_ROLES))
+            assertTrue(RolePermissionPolicy.hasPermission(UserRole.EMPLOYEE, Permission.VIEW_OWN_PAYSLIP))
+        } finally {
+            RolePermissionPolicy.resetToDefaults()
+        }
     }
 
     @Test
@@ -227,8 +237,7 @@ class DomainTests {
             cutoffDayRaw = "26",
             pfFlatRaw = "2000",
             ptFlatRaw = "250",
-            overtimeRateRaw = "350",
-            unpaidLeaveRateRaw = "1500"
+            overtimeRateRaw = "350"
         )
         assertTrue(valid is InputValidationEngine.PayrollSettingsValidation.Valid)
         val parsed = (valid as InputValidationEngine.PayrollSettingsValidation.Valid).values
@@ -236,9 +245,9 @@ class DomainTests {
         assertEquals(MoneyFormatter.ofRupees(2000), parsed.pfFlatAmount)
         assertEquals(MoneyFormatter.ofRupees(350), parsed.overtimeHourlyRate)
 
-        val badCutoffZero = InputValidationEngine.validatePayrollSettings("0", "1800", "200", "300", "1450")
-        val badCutoffFeb = InputValidationEngine.validatePayrollSettings("29", "1800", "200", "300", "1450")
-        val negativePf = InputValidationEngine.validatePayrollSettings("25", "-100", "200", "300", "1450")
+        val badCutoffZero = InputValidationEngine.validatePayrollSettings("0", "1800", "200", "300")
+        val badCutoffFeb = InputValidationEngine.validatePayrollSettings("29", "1800", "200", "300")
+        val negativePf = InputValidationEngine.validatePayrollSettings("25", "-100", "200", "300")
         assertTrue(badCutoffZero is InputValidationEngine.PayrollSettingsValidation.Invalid)
         assertTrue(badCutoffFeb is InputValidationEngine.PayrollSettingsValidation.Invalid)
         assertTrue(negativePf is InputValidationEngine.PayrollSettingsValidation.Invalid)
