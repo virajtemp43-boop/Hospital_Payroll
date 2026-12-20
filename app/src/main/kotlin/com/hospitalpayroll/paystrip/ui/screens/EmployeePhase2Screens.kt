@@ -35,9 +35,11 @@ import com.hospitalpayroll.paystrip.domain.money.MoneyFormatter
 import com.hospitalpayroll.paystrip.domain.policy.RolePermissionPolicy
 import com.hospitalpayroll.paystrip.ui.MainViewModel
 import com.hospitalpayroll.paystrip.ui.components.*
+import com.hospitalpayroll.paystrip.ui.theme.LocalLanguageCode
 import com.hospitalpayroll.paystrip.ui.theme.LocalPayStripColors
 import com.hospitalpayroll.paystrip.ui.theme.PayStripTypography
 import com.hospitalpayroll.paystrip.ui.theme.appStr
+import com.hospitalpayroll.paystrip.ui.theme.locDigits
 import java.math.BigDecimal
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -146,7 +148,7 @@ fun MyPayHomeScreen(
                     FilterChip(
                         selected = selectedPeriodId == pid,
                         onClick = { selectedPeriodId = pid },
-                        label = { Text(label, maxLines = 1) },
+                        label = { Text(label.locDigits(), maxLines = 1) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = colors.primary,
                             selectedLabelColor = colors.onPrimary
@@ -159,7 +161,7 @@ fun MyPayHomeScreen(
                 StatusNoteBanner(queryBanner!!.first, queryBanner!!.second)
             }
 
-            ClipboardChartCard {
+            ClipboardChartCard(modifier = Modifier.demoTarget("demo_employee_pay")) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -185,7 +187,7 @@ fun MyPayHomeScreen(
                     )
                 }
                 Text(
-                    text = MoneyFormatter.formatInr(netAmt, includePaise),
+                    text = MoneyFormatter.formatInr(netAmt, includePaise).locDigits(),
                     style = PayStripTypography.AmountHero,
                     color = colors.ink
                 )
@@ -356,6 +358,36 @@ fun MyPayHomeScreen(
                 }
 
                 2 -> {
+                    val hasActiveIssued = myPayslips.any { it.periodId == snapshot.activePeriod.periodId }
+                    if (myDraftResult != null && !hasActiveIssued) {
+                        CrossSectionHeader(localizedText("Current period paystrip", "ચાલુ મહિનાની પેસ્લિપ"))
+                        SectionBox {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(role = Role.Button) {
+                                        selectedPeriodId = snapshot.activePeriod.periodId
+                                        subTab = 1
+                                    }
+                                    .padding(vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(snapshot.activePeriod.label, style = PayStripTypography.BodyBold, color = colors.ink)
+                                    Text(
+                                        "${snapshot.activeRun.state.localizedLabel()} • ${myDraftResult.readiness.localizedLabel()}",
+                                        style = PayStripTypography.Caption,
+                                        color = colors.muted
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(MoneyFormatter.formatInr(myDraftResult.netPayable, includePaise).locDigits(), style = PayStripTypography.BodyBold, color = colors.primary)
+                                    HospitalTag(snapshot.activeRun.state.localizedLabel(), if (snapshot.activeRun.state == PayrollRunState.CALCULATED) TagTone.READY else TagTone.PENDING)
+                                }
+                            }
+                        }
+                    }
+
                     CrossSectionHeader(appStr(R.string.issued_payslips))
                     if (myPayslips.isEmpty()) {
                         StatusNoteBanner(localizedText("No finalized payslips issued yet for ${user.fullName}.", "${user.fullName} માટે હજુ કોઈ ફાઇનલ પેસ્લિપ જારી થઈ નથી."), TagTone.PENDING)
@@ -375,7 +407,7 @@ fun MyPayHomeScreen(
                                         Text(slip.paidDateLabel?.let { "${localizedText("Paid", "ચૂકવાયેલ")} $it" } ?: slip.paymentStatus.localizedLabel(), style = PayStripTypography.Caption, color = colors.muted)
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
-                                        Text(MoneyFormatter.formatInr(slip.netPayable, includePaise), style = PayStripTypography.BodyBold, color = colors.ink)
+                                        Text(MoneyFormatter.formatInr(slip.netPayable, includePaise).locDigits(), style = PayStripTypography.BodyBold, color = colors.ink)
                                         HospitalTag(slip.paymentStatus.localizedLabel(), if (slip.paymentStatus == PayslipPaymentStatus.PAID) TagTone.READY else TagTone.PENDING)
                                     }
                                 }
@@ -432,9 +464,9 @@ private fun MyPayStatTile(title: String, value: String, subtitle: String, modifi
         border = BorderStroke(1.dp, colors.line)
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, style = PayStripTypography.Caption, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(value, style = PayStripTypography.AmountLarge, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, style = PayStripTypography.Caption, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title.locDigits(), style = PayStripTypography.Caption, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(value.locDigits(), style = PayStripTypography.AmountLarge, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle.locDigits(), style = PayStripTypography.Caption, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -625,7 +657,7 @@ fun AttendanceCalendarScreen(
                                             verticalArrangement = Arrangement.Center
                                         ) {
                                             Text(
-                                                text = dayNum.toString(),
+                                                text = dayNum.toString().locDigits(),
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = colors.ink
@@ -772,8 +804,8 @@ fun AttendanceCalendarScreen(
 private fun CalendarStatPill(label: String, count: String, bg: Color, fg: Color, modifier: Modifier = Modifier) {
     Surface(modifier = modifier, shape = RoundedCornerShape(10.dp), color = bg) {
         Column(modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(count, style = PayStripTypography.BodyBold, color = fg)
-            Text(label, fontSize = 11.sp, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(count.locDigits(), style = PayStripTypography.BodyBold, color = fg)
+            Text(label.locDigits(), fontSize = 11.sp, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -793,6 +825,7 @@ private fun dayCellStyle(
 /**
  * Phase 2 Dedicated Payslip Archive Screen (with Year filter + YTD totals + Share/PDF launch)
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PayslipHistoryScreen(
     snapshot: PayrollAppSnapshot,
@@ -809,10 +842,32 @@ fun PayslipHistoryScreen(
     val includePaise = snapshot.rules.roundingMode == RoundingModeSetting.EXACT_PAISE
     var yearTab by remember { mutableIntStateOf(0) }
     var feedback by remember { mutableStateOf<String?>(null) }
+    var showDraftSheet by remember { mutableStateOf(false) }
 
-    val mySlips = remember(snapshot.allPayslips, user.staffId, yearTab) {
-        val targetYear = if (yearTab == 0) "2026" else "2025"
-        snapshot.allPayslips.filter { it.employeeId == user.staffId && it.periodId.startsWith(targetYear) }
+    val availableYears = remember(snapshot.allPayslips, snapshot.periods, user.staffId) {
+        (snapshot.allPayslips.filter { it.employeeId == user.staffId }.map { it.periodId.take(4) } +
+            snapshot.periods.map { it.periodId.take(4) })
+            .filter { it.length == 4 }
+            .distinct()
+            .sortedDescending()
+    }
+    val langCode = LocalLanguageCode.current
+    val yearTabLabels = remember(availableYears, langCode) {
+        listOf(if (langCode == "gu") "બધા" else "All") + availableYears
+    }
+    val selectedYear = if (yearTab == 0 || yearTab > availableYears.size) null else availableYears[yearTab - 1]
+
+    val mySlips = remember(snapshot.allPayslips, user.staffId, selectedYear) {
+        snapshot.allPayslips
+            .filter { it.employeeId == user.staffId && (selectedYear == null || it.periodId.startsWith(selectedYear)) }
+            .sortedByDescending { it.periodId }
+    }
+    val myActiveDraft = remember(snapshot.activeSummary, mySlips, user.staffId, selectedYear, snapshot.activePeriod) {
+        val matchesYear = selectedYear == null || snapshot.activePeriod.periodId.startsWith(selectedYear)
+        val alreadyIssued = mySlips.any { it.periodId == snapshot.activePeriod.periodId }
+        if (matchesYear && !alreadyIssued) {
+            snapshot.activeSummary.employeeResults.firstOrNull { it.employee.employeeId == user.staffId }
+        } else null
     }
     val ytdGross = mySlips.fold(BigDecimal.ZERO) { a, b -> a.add(b.grossEarnings) }
     val ytdNet = mySlips.fold(BigDecimal.ZERO) { a, b -> a.add(b.netPayable) }
@@ -834,18 +889,55 @@ fun PayslipHistoryScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            FilterTabRow(listOf("2026", "2025"), yearTab) { yearTab = it }
+            FilterTabRow(yearTabLabels, yearTab.coerceIn(0, yearTabLabels.lastIndex)) { yearTab = it }
 
             SectionBox {
-                KeyValueRow(appStr(R.string.ytd_gross_fmt, if (yearTab == 0) "2026" else "2025"), MoneyFormatter.formatInr(ytdGross, includePaise), showTopDivider = false)
+                val periodTag = selectedYear ?: localizedText("All Years", "બધા વર્ષ")
+                KeyValueRow(appStr(R.string.ytd_gross_fmt, periodTag), MoneyFormatter.formatInr(ytdGross, includePaise), showTopDivider = false)
                 KeyValueRow(appStr(R.string.ytd_net_received), MoneyFormatter.formatInr(ytdNet, includePaise), valueColor = colors.primary)
                 KeyValueRow(appStr(R.string.issued_payslips), "${mySlips.size}")
             }
 
             if (feedback != null) StatusNoteBanner(feedback!!, TagTone.READY)
 
+            if (myActiveDraft != null) {
+                CrossSectionHeader(localizedText("Current period paystrip (Draft)", "ચાલુ મહિનાની પેસ્લિપ (ડ્રાફ્ટ)"))
+                SectionBox {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(role = Role.Button) { showDraftSheet = true }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(snapshot.activePeriod.label, style = PayStripTypography.BodyBold, color = colors.ink)
+                            Text(
+                                "${snapshot.activeRun.state.localizedLabel()} • ${myActiveDraft.readiness.localizedLabel()} (${myActiveDraft.input?.payableDays ?: 0}/${snapshot.activePeriod.totalDays} ${localizedText("days", "દિવસ")})",
+                                style = PayStripTypography.Caption,
+                                color = colors.muted
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(MoneyFormatter.formatInr(myActiveDraft.netPayable, includePaise).locDigits(), style = PayStripTypography.BodyBold, color = colors.primary)
+                            HospitalTag(
+                                snapshot.activeRun.state.localizedLabel(),
+                                if (snapshot.activeRun.state == PayrollRunState.CALCULATED) TagTone.READY else TagTone.PENDING
+                            )
+                        }
+                    }
+                }
+            }
+
+            CrossSectionHeader(appStr(R.string.issued_payslips))
             if (mySlips.isEmpty()) {
-                StatusNoteBanner("No payslips issued in ${if (yearTab == 0) "2026" else "2025"} for ${user.fullName}.", TagTone.PENDING)
+                StatusNoteBanner(
+                    localizedText(
+                        "No finalized payslips issued in ${selectedYear ?: "recorded periods"} for ${user.fullName}.",
+                        "${user.fullName} માટે ${selectedYear ?: "પસંદ કરેલ અવધિ"} માં હજુ કોઈ ફાઇનલ પેસ્લિપ નથી."
+                    ),
+                    TagTone.PENDING
+                )
             } else {
                 SectionBox {
                     mySlips.forEachIndexed { idx, slip ->
@@ -858,20 +950,50 @@ fun PayslipHistoryScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(slip.periodLabel, style = PayStripTypography.BodyBold, color = colors.ink)
-                                Text(slip.paidDateLabel?.let { "Paid $it • Ref ${slip.paymentReference ?: "-"}" } ?: slip.paymentStatus.displayName, style = PayStripTypography.Caption, color = colors.muted)
+                                Text(slip.periodLabel.locDigits(), style = PayStripTypography.BodyBold, color = colors.ink)
+                                Text(
+                                    (slip.paidDateLabel?.let { "${localizedText("Paid", "ચૂકવાયેલ")} $it • ${localizedText("Ref", "સંદર્ભ")} ${slip.paymentReference ?: "-"}" }
+                                        ?: slip.paymentStatus.localizedLabel()).locDigits(),
+                                    style = PayStripTypography.Caption,
+                                    color = colors.muted
+                                )
                             }
                             Column(horizontalAlignment = Alignment.End) {
-                                Text(MoneyFormatter.formatInr(slip.netPayable, includePaise), style = PayStripTypography.BodyBold, color = colors.ink)
-                                TextButton(onClick = {
-                                    viewModel.exportPayslipPdf(context, slip, share = false) { feedback = it }
-                                }) {
-                                    Text("PDF", fontWeight = FontWeight.Bold, color = colors.primary)
+                                Text(MoneyFormatter.formatInr(slip.netPayable, includePaise).locDigits(), style = PayStripTypography.BodyBold, color = colors.ink)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    HospitalTag(
+                                        slip.paymentStatus.localizedLabel(),
+                                        if (slip.paymentStatus == PayslipPaymentStatus.PAID) TagTone.READY else TagTone.PENDING
+                                    )
+                                    TextButton(onClick = {
+                                        viewModel.exportPayslipPdf(context, slip, share = false) { feedback = it }
+                                    }) {
+                                        Text("PDF", fontWeight = FontWeight.Bold, color = colors.primary)
+                                    }
                                 }
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+
+    if (showDraftSheet && myActiveDraft != null) {
+        ModalBottomSheet(onDismissRequest = { showDraftSheet = false }, containerColor = colors.card) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("${snapshot.activePeriod.label} (${snapshot.activeRun.state.localizedLabel()})", style = PayStripTypography.PageTitle, color = colors.ink)
+                StatusNoteBanner(myActiveDraft.readinessReason, if (myActiveDraft.readiness == EmployeeReadiness.READY) TagTone.READY else TagTone.PENDING)
+                SectionBox {
+                    KeyValueRow(appStr(R.string.gross_earnings), MoneyFormatter.formatInr(myActiveDraft.grossEarnings, includePaise), showTopDivider = false)
+                    KeyValueRow(appStr(R.string.total_deductions), MoneyFormatter.formatInr(myActiveDraft.totalDeductions, includePaise), valueColor = colors.red)
+                    KeyValueRow(appStr(R.string.net_payable), MoneyFormatter.formatInr(myActiveDraft.netPayable, includePaise), valueColor = colors.primary)
+                }
+                TactileButton(appStr(R.string.close), style = TactileButtonStyle.SECONDARY, onClick = { showDraftSheet = false })
+                Spacer(Modifier.height(8.dp))
             }
         }
     }

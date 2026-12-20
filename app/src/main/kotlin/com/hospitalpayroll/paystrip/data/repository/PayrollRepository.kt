@@ -135,7 +135,12 @@ class PayrollRepository(
 
     private val activePeriodIdFlow = MutableStateFlow("2026-12")
     private val currentUserIdFlow = MutableStateFlow<String?>(null)
+    private val demoRoleOverrideFlow = MutableStateFlow<UserRole?>(null)
     private val noticeRefreshFlow = MutableStateFlow(0L)
+
+    fun setDemoRoleOverride(role: UserRole?) {
+        demoRoleOverrideFlow.value = role
+    }
     private val timeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm")
     @Volatile
     private var deviceId: String = "DEV-LOCAL"
@@ -184,9 +189,11 @@ class PayrollRepository(
                 realm.query<ComplianceRuleRealm>().asFlow().map { it.list },
                 realm.query<AppPreferencesRealm>("id == 1").asFlow().map { it.list.firstOrNull() },
                 realm.query<ImportBatchRealm>().sort("uploadedAtIso", Sort.DESCENDING).asFlow().map { it.list },
-                combine(activePeriodIdFlow, currentUserIdFlow, noticeRefreshFlow) { pid, uid, _ -> pid to uid }
+                combine(activePeriodIdFlow, currentUserIdFlow, noticeRefreshFlow, demoRoleOverrideFlow) { pid, uid, _, demoRole ->
+                    Triple(pid, uid, demoRole)
+                }
             ) { notices, rulesList, prefs, batches, ids ->
-                TertiaryDbBundle(notices, rulesList, prefs, batches, ids.first, ids.second)
+                TertiaryDbBundle(notices, rulesList, prefs, batches, ids.first, ids.second, ids.third)
             }
         ) { pair, tert -> Triple(pair.first, pair.second, tert) }
         .combine(
@@ -257,8 +264,15 @@ class PayrollRepository(
                 )
             }
 
-            val currentUser = tert.currentUserId?.let { uid ->
-                users.firstOrNull { it.userId == uid && !it.sessionRevoked }
+            val currentUser = if (tert.demoRoleOverride != null) {
+                val r = tert.demoRoleOverride
+                (users.firstOrNull { !it.sessionRevoked && it.role == r }
+                    ?: users.firstOrNull { !it.sessionRevoked && r in it.roles }
+                    ?: users.firstOrNull { !it.sessionRevoked })?.copy(activeRole = r)
+            } else {
+                tert.currentUserId?.let { uid ->
+                    users.firstOrNull { it.userId == uid && !it.sessionRevoked }
+                }
             }
 
             val periods = core.periods.map { it.toDomain() }
@@ -1165,7 +1179,7 @@ class PayrollRepository(
         prefillBaselineAttendance: Boolean = true
     ): ActionResult {
         val actor = snapshot.currentUser ?: return ActionResult.Failure("Session expired.")
-        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.CALCULATE_PAYROLL, "create run") }
+        runCatching { RolePermissionPolicy.requirePermission(actor, Permission.CREATE_PAYROLL_RUN, "create payroll run") }
             .onFailure { return ActionResult.Failure(it.message ?: "Permission denied.") }
 
         val check = InputValidationEngine.validateNewPayPeriod(year, month, snapshot.periods)
@@ -2898,7 +2912,8 @@ class PayrollRepository(
         val preferences: AppPreferencesRealm?,
         val batches: List<ImportBatchRealm>,
         val activePeriodId: String,
-        val currentUserId: String?
+        val currentUserId: String?,
+        val demoRoleOverride: UserRole? = null
     )
 
     private data class Phase2DbBundle(

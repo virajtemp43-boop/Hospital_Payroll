@@ -189,9 +189,10 @@ class PayrollCalculationAuditTest {
             activeRole = UserRole.ADMIN
         )
 
-        assertTrue(RolePermissionPolicy.hasPermission(dualRoleActor, Permission.FINALIZE_LOCK_PAYROLL))
+        assertFalse(RolePermissionPolicy.hasPermission(dualRoleActor, Permission.FINALIZE_LOCK_PAYROLL))
         assertTrue(RolePermissionPolicy.hasPermission(dualRoleActor, Permission.ENTER_MANUAL_INPUTS))
-        assertTrue(RolePermissionPolicy.hasPermission(dualRoleActor, Permission.RECORD_PAYMENTS))
+        assertFalse(RolePermissionPolicy.hasPermission(dualRoleActor, Permission.RECORD_PAYMENTS))
+        assertTrue(RolePermissionPolicy.hasPermission(otherAdmin, Permission.FINALIZE_LOCK_PAYROLL))
         assertTrue(RolePermissionPolicy.hasPermission(otherAdmin, Permission.RECORD_PAYMENTS))
         assertFalse(RolePermissionPolicy.hasPermission(UserRole.EMPLOYEE, Permission.RECORD_PAYMENTS))
 
@@ -207,10 +208,20 @@ class PayrollCalculationAuditTest {
             approvedArrearsByEmployeeId = emptyMap(),
             rules = baseRules
         )
-        val unconfirmedOutcome = PayrollLifecycleStateMachine.finalizeAndLock(
+        // Operator without FINALIZE_LOCK_PAYROLL cannot finalize; Admin unconfirmed is rejected; Admin confirmed succeeds
+        val unauthorizedOperatorOutcome = PayrollLifecycleStateMachine.finalizeAndLock(
             run = CityCareSeedData.decemberRun,
             summary = summary,
             actor = dualRoleActor,
+            confirmedTotals = true,
+            isOnline = true
+        )
+        assertTrue(unauthorizedOperatorOutcome is TransitionOutcome.Rejected)
+
+        val unconfirmedOutcome = PayrollLifecycleStateMachine.finalizeAndLock(
+            run = CityCareSeedData.decemberRun,
+            summary = summary,
+            actor = otherAdmin,
             confirmedTotals = false,
             isOnline = true
         )
@@ -219,7 +230,7 @@ class PayrollCalculationAuditTest {
         val validOutcome = PayrollLifecycleStateMachine.finalizeAndLock(
             run = CityCareSeedData.decemberRun,
             summary = summary,
-            actor = dualRoleActor,
+            actor = otherAdmin,
             confirmedTotals = true,
             isOnline = true
         )

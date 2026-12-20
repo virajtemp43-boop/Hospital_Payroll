@@ -29,6 +29,7 @@ import com.hospitalpayroll.paystrip.ui.components.*
 import com.hospitalpayroll.paystrip.ui.theme.LocalPayStripColors
 import com.hospitalpayroll.paystrip.ui.theme.PayStripTypography
 import com.hospitalpayroll.paystrip.ui.theme.appStr
+import com.hospitalpayroll.paystrip.ui.theme.locDigits
 import java.math.BigDecimal
 
 /**
@@ -250,7 +251,7 @@ fun FinalizeAndLockScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-            SectionBox {
+            SectionBox(modifier = Modifier.demoTarget("demo_approve_lock")) {
                 KeyValueRow(appStr(R.string.audit_period), summary.period.label, showTopDivider = false)
                 KeyValueRow(appStr(R.string.employees_included), "${summary.includedCount} / ${summary.totalStaffCount}")
                 KeyValueRow(localizedText("Prepared / locked by", "તૈયાર / લોક કરનાર"), run.finalizedByName ?: run.preparedByName)
@@ -376,7 +377,7 @@ fun ArrearsScreen(
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(adj.employeeName, style = PayStripTypography.BodyBold, color = colors.ink)
-                            Text("${adj.reason}, ${MoneyFormatter.formatInr(adj.amount, includePaise)}", style = PayStripTypography.Caption, color = colors.muted)
+                            Text("${adj.reason}, ${MoneyFormatter.formatInr(adj.amount, includePaise)}".locDigits(), style = PayStripTypography.Caption, color = colors.muted)
                         }
                         HospitalTag(
                             adj.status.displayName,
@@ -565,27 +566,30 @@ fun PaymentsScreen(
 
             if (periodSlips.isEmpty()) {
                 StatusNoteBanner(
-                    localizedText(
+                    text = localizedText(
                         "${selectedPeriod.label} is not finalized & locked yet, so no payslips are due.",
                         "${selectedPeriod.label} હજી ફાઇનલ અને લોક થયેલ નથી."
                     ),
-                    TagTone.PENDING
+                    tone = TagTone.PENDING,
+                    modifier = Modifier.demoTarget("demo_record_paid")
                 )
             } else if (hasPendingPayments) {
                 StatusNoteBanner(
-                    localizedText(
+                    text = localizedText(
                         "${selectedPeriod.label} finalized (${MoneyFormatter.formatInr(periodTotal, includePaise)} across ${periodSlips.size} staff). ${unpaidSlips.size} Not paid yet.",
                         "${selectedPeriod.label} ફાઇનલ (${MoneyFormatter.formatInr(periodTotal, includePaise)}). ${unpaidSlips.size} ચૂકવવાના બાકી."
                     ),
-                    TagTone.PENDING
+                    tone = TagTone.PENDING,
+                    modifier = Modifier.demoTarget("demo_record_paid")
                 )
             } else {
                 StatusNoteBanner(
-                    localizedText(
+                    text = localizedText(
                         "${selectedPeriod.label} (${MoneyFormatter.formatInr(periodTotal, includePaise)} to ${periodSlips.size} staff) is PAID and permanently locked.",
                         "${selectedPeriod.label} (${MoneyFormatter.formatInr(periodTotal, includePaise)}) ચૂકવેલ અને કાયમી લોક છે."
                     ),
-                    TagTone.READY
+                    tone = TagTone.READY,
+                    modifier = Modifier.demoTarget("demo_record_paid")
                 )
             }
 
@@ -615,7 +619,7 @@ fun PaymentsScreen(
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(slip.employeeName, style = PayStripTypography.BodyBold, color = colors.ink)
-                                Text(MoneyFormatter.formatInr(slip.netPayable, includePaise), style = PayStripTypography.Caption, color = colors.muted)
+                                Text(MoneyFormatter.formatInr(slip.netPayable, includePaise).locDigits(), style = PayStripTypography.Caption, color = colors.muted)
                             }
                             HospitalTag(
                                 slip.paymentStatus.displayName,

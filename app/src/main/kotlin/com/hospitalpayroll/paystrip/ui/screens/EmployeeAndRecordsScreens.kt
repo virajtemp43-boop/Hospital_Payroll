@@ -29,6 +29,7 @@ import com.hospitalpayroll.paystrip.ui.components.*
 import com.hospitalpayroll.paystrip.ui.theme.LocalPayStripColors
 import com.hospitalpayroll.paystrip.ui.theme.PayStripTypography
 import com.hospitalpayroll.paystrip.ui.theme.appStr
+import com.hospitalpayroll.paystrip.ui.theme.locDigits
 import java.time.LocalDate
 
 /**
@@ -184,8 +185,14 @@ fun EmployeesDirectoryScreen(
                                 }
                             }
                             Column(horizontalAlignment = Alignment.End) {
+                                val canSeeStaffPay = Permission.VIEW_EMPLOYEE_PAYROLL in snapshot.rolePermissions[snapshot.currentUser?.activeRole ?: UserRole.OPERATOR].orEmpty()
                                 Text(
-                                    text = if (emp.isArchived) "Inactive" else if (calc?.readiness == EmployeeReadiness.READY) MoneyFormatter.formatInr(calc.netPayable, includePaise) else "Not included",
+                                    text = when {
+                                        emp.isArchived -> localizedText("Inactive", "નિષ્ક્રિય")
+                                        !canSeeStaffPay -> localizedText("Protected", "સુરક્ષિત")
+                                        calc?.readiness == EmployeeReadiness.READY -> MoneyFormatter.formatInr(calc.netPayable, includePaise).locDigits()
+                                        else -> localizedText("Not included", "શામેલ નથી")
+                                    },
                                     style = PayStripTypography.BodyBold,
                                     color = colors.ink
                                 )
@@ -206,7 +213,12 @@ fun EmployeesDirectoryScreen(
         val activePerms = snapshot.rolePermissions[snapshot.currentUser?.activeRole ?: UserRole.OPERATOR].orEmpty()
         if (Permission.EDIT_EMPLOYEE_PAYROLL in activePerms) {
             Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                TactileButton(appStr(R.string.add_employee), leadingIcon = Icons.Rounded.PersonAdd, onClick = onOpenAddEmployee)
+                TactileButton(
+                    text = appStr(R.string.add_employee),
+                    modifier = Modifier.demoTarget("demo_add_employee"),
+                    leadingIcon = Icons.Rounded.PersonAdd,
+                    onClick = onOpenAddEmployee
+                )
             }
         }
     }
@@ -222,20 +234,29 @@ fun EmployeesDirectoryScreen(
                 Text(emp.fullName, style = PayStripTypography.PageTitle, color = colors.ink)
                 Text("${emp.designation}, ${emp.employeeId} • ${emp.barcodeCode}", style = PayStripTypography.Body, color = colors.muted)
                 SectionBox {
-                    KeyValueRow(localizedText("Recurring gross", "નિયમિત ગ્રોસ"), MoneyFormatter.formatInr(emp.recurringGross, includePaise), showTopDivider = false)
-                    KeyValueRow(localizedText("Lifecycle", "સ્થિતિ ચક્ર"), if (emp.isArchived) "${appStr(R.string.archived)} (${emp.archivedAtDate ?: ""})" else appStr(R.string.active))
-                    if (calc != null && !emp.isArchived) {
-                        KeyValueRow(appStr(R.string.gross_earnings), MoneyFormatter.formatInr(calc.grossEarnings, includePaise))
-                        KeyValueRow(appStr(R.string.total_deductions), MoneyFormatter.formatInr(calc.totalDeductions, includePaise))
-                        KeyValueRow(appStr(R.string.net_payable), MoneyFormatter.formatInr(calc.netPayable, includePaise))
+                    val canSeeStaffPay = Permission.VIEW_EMPLOYEE_PAYROLL in snapshot.rolePermissions[snapshot.currentUser?.activeRole ?: UserRole.OPERATOR].orEmpty()
+                    KeyValueRow(localizedText("Lifecycle", "સ્થિતિ ચક્ર"), if (emp.isArchived) "${appStr(R.string.archived)} (${emp.archivedAtDate ?: ""})" else appStr(R.string.active), showTopDivider = false)
+                    if (canSeeStaffPay) {
+                        KeyValueRow(localizedText("Recurring gross", "નિયમિત ગ્રોસ"), MoneyFormatter.formatInr(emp.recurringGross, includePaise))
+                        if (calc != null && !emp.isArchived) {
+                            KeyValueRow(appStr(R.string.gross_earnings), MoneyFormatter.formatInr(calc.grossEarnings, includePaise))
+                            KeyValueRow(appStr(R.string.total_deductions), MoneyFormatter.formatInr(calc.totalDeductions, includePaise))
+                            KeyValueRow(appStr(R.string.net_payable), MoneyFormatter.formatInr(calc.netPayable, includePaise))
+                        }
+                    } else {
+                        KeyValueRow(localizedText("Salary figures", "પગાર વિગતો"), localizedText("Restricted by permission matrix", "પરવાનગી મેટ્રિક્સ દ્વારા સુરક્ષિત"))
                     }
                 }
                 if (calc != null) Text(calc.readinessReason, style = PayStripTypography.Body, color = colors.muted)
-                TactileButton(appStr(R.string.open_employee_file), onClick = {
-                    val eid = emp.employeeId
-                    selectedEmp = null
-                    onOpenEmployeeRecord(eid)
-                })
+                if (Permission.VIEW_EMPLOYEE_DETAILS in snapshot.rolePermissions[snapshot.currentUser?.activeRole ?: UserRole.OPERATOR].orEmpty() ||
+                    Permission.VIEW_EMPLOYEE_PAYROLL in snapshot.rolePermissions[snapshot.currentUser?.activeRole ?: UserRole.OPERATOR].orEmpty()
+                ) {
+                    TactileButton(appStr(R.string.open_employee_file), onClick = {
+                        val eid = emp.employeeId
+                        selectedEmp = null
+                        onOpenEmployeeRecord(eid)
+                    })
+                }
                 TactileButton(appStr(R.string.close), style = TactileButtonStyle.SECONDARY, onClick = { selectedEmp = null })
                 Spacer(Modifier.height(8.dp))
             }
@@ -265,10 +286,18 @@ fun EmployeeRecordScreen(
         ?: snapshot.employees.firstOrNull()
         ?: return
     val calc = snapshot.activeSummary.employeeResults.firstOrNull { it.employee.employeeId == emp.employeeId }
-    val latestPayslip = snapshot.allPayslips.firstOrNull { it.employeeId == emp.employeeId }
+    val activePerms = snapshot.rolePermissions[snapshot.currentUser?.activeRole ?: UserRole.OPERATOR].orEmpty()
+    val canViewPersonalDetails = Permission.VIEW_EMPLOYEE_DETAILS in activePerms
+    val canViewPayroll = Permission.VIEW_EMPLOYEE_PAYROLL in activePerms
+    val canEditHrProfile = Permission.EDIT_EMPLOYEE_PAYROLL in activePerms
+    val canArchiveHr = Permission.ARCHIVE_DELETE_EMPLOYEE in activePerms
+    val canEditSalary = Permission.EDIT_SALARY_STRUCTURES in activePerms
+    val employeePayslips = remember(snapshot.allPayslips, emp.employeeId) {
+        snapshot.allPayslips.filter { it.employeeId == emp.employeeId }.sortedByDescending { it.periodId }
+    }
     val myAttendance = snapshot.attendanceDays.filter { it.employeeId == emp.employeeId && it.periodId == snapshot.activePeriod.periodId }
 
-    var fileTab by remember { mutableIntStateOf(0) } // 0 Overview, 1 Payroll, 2 Attendance, 3 Lifecycle
+    var fileTab by remember(emp.employeeId, canViewPersonalDetails) { mutableIntStateOf(if (canViewPersonalDetails) 0 else 1) } // 0 Overview, 1 Payroll, 2 Attendance, 3 Lifecycle
     var showBankSheet by remember { mutableStateOf(false) }
     var showEditSheet by remember { mutableStateOf(false) }
     var showQrSheet by remember { mutableStateOf(false) }
@@ -345,104 +374,153 @@ fun EmployeeRecordScreen(
 
             if (banner != null) StatusNoteBanner(banner!!.first, banner!!.second)
 
-            if (!emp.isArchived && calc?.readiness == EmployeeReadiness.BLOCKED) {
-                StatusNoteBanner("Blocked for ${snapshot.activePeriod.label}: ${calc.readinessReason.lowercase()}.", TagTone.BLOCKED)
+            if (canEditHrProfile && !emp.isArchived && calc?.readiness == EmployeeReadiness.BLOCKED) {
                 if (emp.hasMissingEffectiveDateRevision) {
                     TactileButton("Fix the effective date", onClick = { onOpenSalaryStructure(emp.employeeId) })
                 } else if (!emp.hasBankAccount) {
                     TactileButton("Add bank account (last 4 digits)", onClick = { showBankSheet = true })
                 }
             }
+            if (!emp.isArchived && calc?.readiness == EmployeeReadiness.BLOCKED) {
+                StatusNoteBanner("Blocked for ${snapshot.activePeriod.label}: ${calc.readinessReason.lowercase()}.", TagTone.BLOCKED)
+            }
 
-            FilterTabRow(
-                listOf(
-                    localizedText("Overview", "ઝાંખી"),
-                    appStr(R.string.nav_payroll),
-                    appStr(R.string.report_tab_attendance),
-                    localizedText("Lifecycle", "સ્થિતિ ચક્ર")
-                ),
-                fileTab
-            ) { fileTab = it }
+            Box(modifier = Modifier.demoTarget("demo_emp_payroll")) {
+                FilterTabRow(
+                    listOf(
+                        localizedText("Overview", "ઝાંખી"),
+                        appStr(R.string.nav_payroll),
+                        appStr(R.string.report_tab_attendance),
+                        localizedText("Lifecycle", "સ્થિતિ ચક્ર")
+                    ),
+                    fileTab
+                ) { fileTab = it }
+            }
 
             when (fileTab) {
                 0 -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        TactileButton(appStr(R.string.edit_file), style = TactileButtonStyle.SECONDARY, leadingIcon = Icons.Rounded.Edit, modifier = Modifier.weight(1f), onClick = {
-                            editName = emp.fullName
-                            editEmail = emp.email
-                            editPhone = emp.phone
-                            editDesig = emp.designation
-                            editDeptIdx = deptList.indexOfFirst { it.name.equals(emp.displayDepartmentName, true) }.coerceAtLeast(0)
-                            editCatIdx = EmploymentCategory.entries.indexOf(emp.category).coerceAtLeast(0)
-                            editReason = ""
-                            showEditSheet = true
-                        })
-                        TactileButton(
-                            text = if (sensitiveRevealed) localizedText("Hide IDs", "ID છુપાવો") else localizedText("Reveal IDs", "ID બતાવો"),
-                            style = TactileButtonStyle.SECONDARY,
-                            leadingIcon = if (sensitiveRevealed) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                if (sensitiveRevealed) sensitiveRevealed = false else showRevealAuthSheet = true
+                    if (!canViewPersonalDetails) {
+                        StatusNoteBanner(
+                            localizedText(
+                                "Personal employee details (email, phone, joined date, bank & PAN) are restricted for your role. Admin can enable 'View employee personal details' in the Role Permission Matrix.",
+                                "કર્મચારીની અંગત વિગતો (ઈમેઈલ, ફોન, બેંક, PAN) તમારી ભૂમિકા માટે બંધ છે. એડમિન પરવાનગી મેટ્રિક્સમાંથી ચાલુ કરી શકે છે."
+                            ),
+                            TagTone.PENDING
+                        )
+                        SectionBox {
+                            KeyValueRow(appStr(R.string.staff_code), emp.barcodeCode, showTopDivider = false, useMonospaceValue = true)
+                            KeyValueRow(localizedText("Department", "વિભાગ"), "${emp.department.localizedLabel()} (${emp.departmentCode})")
+                        }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            if (canEditHrProfile) {
+                                TactileButton(appStr(R.string.edit_file), style = TactileButtonStyle.SECONDARY, leadingIcon = Icons.Rounded.Edit, modifier = Modifier.weight(1f), onClick = {
+                                    editName = emp.fullName
+                                    editEmail = emp.email
+                                    editPhone = emp.phone
+                                    editDesig = emp.designation
+                                    editDeptIdx = deptList.indexOfFirst { it.name.equals(emp.displayDepartmentName, true) }.coerceAtLeast(0)
+                                    editCatIdx = EmploymentCategory.entries.indexOf(emp.category).coerceAtLeast(0)
+                                    editReason = ""
+                                    showEditSheet = true
+                                })
                             }
-                        )
-                    }
+                            TactileButton(
+                                text = if (sensitiveRevealed) localizedText("Hide IDs", "ID છુપાવો") else localizedText("Reveal IDs", "ID બતાવો"),
+                                style = TactileButtonStyle.SECONDARY,
+                                leadingIcon = if (sensitiveRevealed) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    if (sensitiveRevealed) sensitiveRevealed = false else showRevealAuthSheet = true
+                                }
+                            )
+                        }
 
-                    SectionBox {
-                        KeyValueRow(appStr(R.string.staff_code), emp.barcodeCode, showTopDivider = false, useMonospaceValue = true)
-                        KeyValueRow(localizedText("Department", "વિભાગ"), "${emp.department.localizedLabel()} (${emp.departmentCode})")
-                        KeyValueRow(appStr(R.string.email), emp.email)
-                        KeyValueRow(appStr(R.string.phone), emp.phone)
-                        KeyValueRow(localizedText("Joined date", "જોડાયા તારીખ"), emp.joinedDate.toString())
-                        KeyValueRow(
-                            localizedText("Bank account", "બેંક ખાતું"),
-                            if (sensitiveRevealed && emp.hasBankAccount) "HDFC ••01${emp.maskedBankAccount.takeLast(4)} (Verified)" else emp.maskedBankAccount,
-                            useMonospaceValue = true
-                        )
-                        KeyValueRow(
-                            "PAN",
-                            if (sensitiveRevealed) "ABCDE${emp.maskedPan.takeLast(4)} (Verified)" else emp.maskedPan,
-                            useMonospaceValue = true
-                        )
-                    }
-                    if (sensitiveRevealed) {
-                        StatusNoteBanner("Unmasked sensitive view active — auto-hides in 30 seconds.", TagTone.PENDING)
+                        SectionBox {
+                            KeyValueRow(appStr(R.string.staff_code), emp.barcodeCode, showTopDivider = false, useMonospaceValue = true)
+                            KeyValueRow(localizedText("Department", "વિભાગ"), "${emp.department.localizedLabel()} (${emp.departmentCode})")
+                            KeyValueRow(appStr(R.string.email), emp.email)
+                            KeyValueRow(appStr(R.string.phone), emp.phone)
+                            KeyValueRow(localizedText("Joined date", "જોડાયા તારીખ"), emp.joinedDate.toString())
+                            KeyValueRow(
+                                localizedText("Bank account", "બેંક ખાતું"),
+                                if (sensitiveRevealed && emp.hasBankAccount) "HDFC ••01${emp.maskedBankAccount.takeLast(4)} (Verified)" else emp.maskedBankAccount,
+                                useMonospaceValue = true
+                            )
+                            KeyValueRow(
+                                "PAN",
+                                if (sensitiveRevealed) "ABCDE${emp.maskedPan.takeLast(4)} (Verified)" else emp.maskedPan,
+                                useMonospaceValue = true
+                            )
+                        }
+                        if (sensitiveRevealed) {
+                            StatusNoteBanner("Unmasked sensitive view active — auto-hides in 30 seconds.", TagTone.PENDING)
+                        }
                     }
                 }
 
                 1 -> {
-                    SectionBox {
-                        KeyValueRow("Basic salary", MoneyFormatter.formatInr(emp.basicSalary, includePaise), showTopDivider = false)
-                        KeyValueRow("Monthly allowances", MoneyFormatter.formatInr(emp.allowances, includePaise))
-                        KeyValueRow("Recurring gross", MoneyFormatter.formatInr(emp.recurringGross, includePaise), valueColor = colors.primary)
-                        if (calc != null) {
-                            KeyValueRow("Draft overtime", MoneyFormatter.formatInr(calc.overtimeEarnings, includePaise))
-                            KeyValueRow("Draft net payable", MoneyFormatter.formatInr(calc.netPayable, includePaise), valueColor = colors.primary)
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TactileButton("Update bank", style = TactileButtonStyle.SECONDARY, leadingIcon = Icons.Rounded.AccountBalance, modifier = Modifier.weight(1f), onClick = {
-                            last4 = ""; bankError = null; showBankSheet = true
-                        })
-                        TactileButton("Salary revisions", style = TactileButtonStyle.SECONDARY, modifier = Modifier.weight(1f), onClick = {
-                            onOpenSalaryStructure(emp.employeeId)
-                        })
-                    }
-                    if (latestPayslip != null) {
-                        CrossSectionHeader("Latest issued payslip")
+                    if (!canViewPayroll) {
+                        StatusNoteBanner(
+                            localizedText(
+                                "Staff payroll viewing is restricted for your role by the Permission Matrix.",
+                                "તમારી ભૂમિકા માટે સ્ટાફ પગાર વિગતો પરવાનગી મેટ્રિક્સ દ્વારા બંધ છે."
+                            ),
+                            TagTone.PENDING
+                        )
+                    } else {
                         SectionBox {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(role = Role.Button) { onOpenPayslip(latestPayslip.id) }
-                                    .padding(vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(latestPayslip.periodLabel, style = PayStripTypography.BodyBold, color = colors.ink)
-                                    Text("Finalized and ${latestPayslip.paymentStatus.displayName.lowercase()}", style = PayStripTypography.Caption, color = colors.muted)
+                            KeyValueRow(appStr(R.string.basic_salary), MoneyFormatter.formatInr(emp.basicSalary, includePaise), showTopDivider = false)
+                            KeyValueRow(appStr(R.string.allowances), MoneyFormatter.formatInr(emp.allowances, includePaise))
+                            KeyValueRow(localizedText("Recurring gross", "નિયમિત ગ્રોસ"), MoneyFormatter.formatInr(emp.recurringGross, includePaise), valueColor = colors.primary)
+                            if (calc != null) {
+                                KeyValueRow(localizedText("Draft overtime (${snapshot.activePeriod.label})", "ડ્રાફ્ટ ઓવરટાઇમ (${snapshot.activePeriod.label})"), MoneyFormatter.formatInr(calc.overtimeEarnings, includePaise))
+                                KeyValueRow(localizedText("Draft net payable (${snapshot.activePeriod.label})", "ડ્રાફ્ટ ચોખ્ખો પગાર (${snapshot.activePeriod.label})"), MoneyFormatter.formatInr(calc.netPayable, includePaise), valueColor = colors.primary)
+                            }
+                        }
+                        if (canEditHrProfile || canEditSalary) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (canEditHrProfile) {
+                                    TactileButton(localizedText("Update bank", "બેંક અપડેટ"), style = TactileButtonStyle.SECONDARY, leadingIcon = Icons.Rounded.AccountBalance, modifier = Modifier.weight(1f), onClick = {
+                                        last4 = ""; bankError = null; showBankSheet = true
+                                    })
                                 }
-                                Text(MoneyFormatter.formatInr(latestPayslip.netPayable, includePaise), style = PayStripTypography.BodyBold, color = colors.ink)
+                                if (canEditSalary) {
+                                    TactileButton(localizedText("Salary revisions", "પગાર સુધારા"), style = TactileButtonStyle.SECONDARY, modifier = Modifier.weight(1f), onClick = {
+                                        onOpenSalaryStructure(emp.employeeId)
+                                    })
+                                }
+                            }
+                        }
+                        CrossSectionHeader(localizedText("All issued payslips — Current & Past (${employeePayslips.size})", "જારી થયેલ બધી પેસ્લિપ (${employeePayslips.size})"))
+                        if (employeePayslips.isEmpty()) {
+                            StatusNoteBanner(localizedText("No finalized payslips issued yet for ${emp.fullName}.", "${emp.fullName} માટે હજુ કોઈ ફાઇનલ પેસ્લિપ નથી."), TagTone.PENDING)
+                        } else {
+                            SectionBox {
+                                employeePayslips.forEachIndexed { idx, slip ->
+                                    if (idx > 0) HorizontalDivider(color = colors.line)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(role = Role.Button) { onOpenPayslip(slip.id) }
+                                            .padding(vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(slip.periodLabel.locDigits(), style = PayStripTypography.BodyBold, color = colors.ink)
+                                            Text(
+                                                (slip.paidDateLabel?.let { "${localizedText("Paid", "ચૂકવાયેલ")} $it • ${localizedText("Ref", "સંદર્ભ")} ${slip.paymentReference ?: "-"}" }
+                                                    ?: "${localizedText("Finalized", "ફાઇનલ")} • ${slip.paymentStatus.localizedLabel()}").locDigits(),
+                                                style = PayStripTypography.Caption,
+                                                color = colors.muted
+                                            )
+                                        }
+                                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(MoneyFormatter.formatInr(slip.netPayable, includePaise).locDigits(), style = PayStripTypography.BodyBold, color = colors.ink)
+                                            HospitalTag(slip.paymentStatus.localizedLabel(), if (slip.paymentStatus == PayslipPaymentStatus.PAID) TagTone.READY else TagTone.PENDING)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -477,33 +555,40 @@ fun EmployeeRecordScreen(
                             KeyValueRow("Reason", emp.archiveReason ?: "-")
                         }
                     }
-                    if (!emp.isArchived) {
-                        TactileButton(
-                            text = "Archive / Deactivate employee",
-                            style = TactileButtonStyle.SECONDARY,
-                            leadingIcon = Icons.Rounded.Archive,
-                            onClick = { showArchiveSheet = true }
-                        )
-                    } else {
-                        TactileButton(
-                            text = "Reactivate employee",
-                            leadingIcon = Icons.Rounded.Restore,
-                            onClick = {
-                                viewModel.reactivateEmployee(emp.employeeId, "Restored to active hospital payroll") { res ->
-                                    banner = when (res) {
-                                        is ActionResult.Success -> res.message to TagTone.READY
-                                        is ActionResult.Failure -> res.message to TagTone.BLOCKED
+                    if (canArchiveHr) {
+                        if (!emp.isArchived) {
+                            TactileButton(
+                                text = "Archive / Deactivate employee",
+                                style = TactileButtonStyle.SECONDARY,
+                                leadingIcon = Icons.Rounded.Archive,
+                                onClick = { showArchiveSheet = true }
+                            )
+                        } else {
+                            TactileButton(
+                                text = "Reactivate employee",
+                                leadingIcon = Icons.Rounded.Restore,
+                                onClick = {
+                                    viewModel.reactivateEmployee(emp.employeeId, "Restored to active hospital payroll") { res ->
+                                        banner = when (res) {
+                                            is ActionResult.Success -> res.message to TagTone.READY
+                                            is ActionResult.Failure -> res.message to TagTone.BLOCKED
+                                        }
                                     }
                                 }
-                            }
+                            )
+                        }
+                        TactileButton(
+                            text = "Attempt permanent deletion",
+                            style = TactileButtonStyle.DANGER,
+                            leadingIcon = Icons.Rounded.DeleteForever,
+                            onClick = { showDeleteSheet = true }
+                        )
+                    } else {
+                        StatusNoteBanner(
+                            localizedText("Archive and deletion actions are restricted to Admin HR governance.", "આર્કાઇવ અને કાઢી નાખવાની ક્રિયા ફક્ત એડમિન HR માટે છે."),
+                            TagTone.PENDING
                         )
                     }
-                    TactileButton(
-                        text = "Attempt permanent deletion",
-                        style = TactileButtonStyle.DANGER,
-                        leadingIcon = Icons.Rounded.DeleteForever,
-                        onClick = { showDeleteSheet = true }
-                    )
                 }
             }
         }
@@ -1011,8 +1096,19 @@ fun MyPayslipsScreen(
     var yearTab by remember { mutableIntStateOf(0) }
     var sheetSlip by remember { mutableStateOf<PayslipRecord?>(null) }
 
-    val myPayslips = remember(snapshot.allPayslips, user.staffId) {
-        snapshot.allPayslips.filter { it.employeeId == user.staffId }
+    val availableYears = remember(snapshot.allPayslips, snapshot.periods, user.staffId) {
+        (snapshot.allPayslips.filter { it.employeeId == user.staffId }.map { it.periodId.take(4) } +
+            snapshot.periods.map { it.periodId.take(4) })
+            .filter { it.length == 4 }
+            .distinct()
+            .sortedDescending()
+    }
+    val yearTabLabels = remember(availableYears) { listOf("All") + availableYears }
+    val selectedYear = if (yearTab == 0 || yearTab > availableYears.size) null else availableYears[yearTab - 1]
+    val myPayslips = remember(snapshot.allPayslips, user.staffId, selectedYear) {
+        snapshot.allPayslips
+            .filter { it.employeeId == user.staffId && (selectedYear == null || it.periodId.startsWith(selectedYear)) }
+            .sortedByDescending { it.periodId }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -1031,43 +1127,33 @@ fun MyPayslipsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            FilterTabRow(listOf("2026", "2025"), yearTab) { yearTab = it }
+            FilterTabRow(yearTabLabels, yearTab.coerceIn(0, yearTabLabels.lastIndex)) { yearTab = it }
 
-            if (yearTab == 0) {
-                if (myPayslips.isEmpty()) {
-                    StatusNoteBanner("No payslips issued yet for ${user.fullName}.", TagTone.PENDING)
-                } else {
-                    SectionBox {
-                        myPayslips.forEachIndexed { idx, slip ->
-                            if (idx > 0) HorizontalDivider(color = colors.line)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(role = Role.Button) {
-                                        if (slip.periodId == "2026-11" || slip.periodId == "2026-12") {
-                                            onOpenPayslipDetail(slip.id)
-                                        } else {
-                                            sheetSlip = slip
-                                        }
-                                    }
-                                    .padding(vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(slip.periodLabel, style = PayStripTypography.BodyBold, color = colors.ink)
-                                    Text(
-                                        slip.paidDateLabel?.let { "Paid $it" } ?: slip.paymentStatus.displayName,
-                                        style = PayStripTypography.Caption,
-                                        color = colors.muted
-                                    )
-                                }
-                                Text(MoneyFormatter.formatInr(slip.netPayable, includePaise), style = PayStripTypography.BodyBold, color = colors.ink)
+            if (myPayslips.isEmpty()) {
+                StatusNoteBanner("No payslips issued yet for ${user.fullName}.", TagTone.PENDING)
+            } else {
+                SectionBox {
+                    myPayslips.forEachIndexed { idx, slip ->
+                        if (idx > 0) HorizontalDivider(color = colors.line)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(role = Role.Button) { onOpenPayslipDetail(slip.id) }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(slip.periodLabel, style = PayStripTypography.BodyBold, color = colors.ink)
+                                Text(
+                                    slip.paidDateLabel?.let { "Paid $it" } ?: slip.paymentStatus.displayName,
+                                    style = PayStripTypography.Caption,
+                                    color = colors.muted
+                                )
                             }
+                            Text(MoneyFormatter.formatInr(slip.netPayable, includePaise), style = PayStripTypography.BodyBold, color = colors.ink)
                         }
                     }
                 }
-            } else {
-                StatusNoteBanner("No payslips for 2025 in this demo. Choose 2026.", TagTone.PENDING)
             }
 
             Spacer(Modifier.weight(1f, fill = false))
@@ -1181,10 +1267,10 @@ fun PayslipDetailScreen(
 
                 Column {
                     Text("Net payable", style = PayStripTypography.Body, color = colors.ink)
-                    Text(MoneyFormatter.formatInr(slip.netPayable, includePaise), style = PayStripTypography.AmountHero, color = colors.ink)
+                    Text(MoneyFormatter.formatInr(slip.netPayable, includePaise).locDigits(), style = PayStripTypography.AmountHero, color = colors.ink)
                     Text(
-                        if (slip.paidDateLabel != null) "Paid ${slip.paidDateLabel}, ref ${slip.paymentReference}"
-                        else "Audit ref ${slip.auditRef} • ${slip.paymentStatus.displayName}",
+                        (if (slip.paidDateLabel != null) "Paid ${slip.paidDateLabel}, ref ${slip.paymentReference}"
+                        else "Audit ref ${slip.auditRef} • ${slip.paymentStatus.displayName}").locDigits(),
                         style = PayStripTypography.Caption,
                         color = colors.muted
                     )

@@ -43,6 +43,7 @@ import com.hospitalpayroll.paystrip.ui.components.*
 import com.hospitalpayroll.paystrip.ui.theme.LocalPayStripColors
 import com.hospitalpayroll.paystrip.ui.theme.PayStripTypography
 import com.hospitalpayroll.paystrip.ui.theme.appStr
+import com.hospitalpayroll.paystrip.ui.theme.locDigits
 import java.io.File
 import java.time.LocalDate
 
@@ -138,7 +139,9 @@ fun DepartmentsScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                FilterTabRow(listOf(appStr(R.string.departments), appStr(R.string.designations), appStr(R.string.categories)), tabIdx) { tabIdx = it }
+                Box(modifier = Modifier.demoTarget("demo_dept_setup")) {
+                    FilterTabRow(listOf(appStr(R.string.departments), appStr(R.string.designations), appStr(R.string.categories)), tabIdx) { tabIdx = it }
+                }
 
                 when (tabIdx) {
                     0 -> {
@@ -180,7 +183,7 @@ fun DepartmentsScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(dept.name, style = PayStripTypography.BodyBold, color = colors.ink)
                                         Text(
-                                            "Base: ${com.hospitalpayroll.paystrip.domain.money.MoneyFormatter.formatInr(dept.defaultBasicSalary)} + ${com.hospitalpayroll.paystrip.domain.money.MoneyFormatter.formatInr(dept.defaultAllowances)} • $staffCount active staff",
+                                            "Base: ${com.hospitalpayroll.paystrip.domain.money.MoneyFormatter.formatInr(dept.defaultBasicSalary)} + ${com.hospitalpayroll.paystrip.domain.money.MoneyFormatter.formatInr(dept.defaultAllowances)} • $staffCount active staff".locDigits(),
                                             style = PayStripTypography.Caption,
                                             color = colors.muted
                                         )
@@ -239,7 +242,7 @@ fun DepartmentsScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(cat.name, style = PayStripTypography.BodyBold, color = colors.ink)
                                     Text(
-                                        "Global default: ${com.hospitalpayroll.paystrip.domain.money.MoneyFormatter.formatInr(cat.defaultBasicSalary)} + ${com.hospitalpayroll.paystrip.domain.money.MoneyFormatter.formatInr(cat.defaultAllowances)}",
+                                        "Global default: ${com.hospitalpayroll.paystrip.domain.money.MoneyFormatter.formatInr(cat.defaultBasicSalary)} + ${com.hospitalpayroll.paystrip.domain.money.MoneyFormatter.formatInr(cat.defaultAllowances)}".locDigits(),
                                         style = PayStripTypography.Caption,
                                         color = colors.muted
                                     )
@@ -285,7 +288,7 @@ fun DepartmentsScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("${activeDept.name} • ${cat.name}", style = PayStripTypography.BodyBold, color = colors.ink)
                                         Text(
-                                            "Basic ${com.hospitalpayroll.paystrip.domain.money.MoneyFormatter.formatInr(b)} + Allow ${com.hospitalpayroll.paystrip.domain.money.MoneyFormatter.formatInr(a)}",
+                                            "Basic ${com.hospitalpayroll.paystrip.domain.money.MoneyFormatter.formatInr(b)} + Allow ${com.hospitalpayroll.paystrip.domain.money.MoneyFormatter.formatInr(a)}".locDigits(),
                                             style = PayStripTypography.Caption,
                                             color = colors.primary
                                         )
@@ -612,7 +615,13 @@ fun ExportCenterScreen(
             }
 
             CrossSectionHeader("2. File format")
-            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .demoTarget("demo_export_center"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 ExportFormat.entries.forEach { fmt ->
                     val label = when (fmt) {
                         ExportFormat.CSV -> "CSV"
@@ -645,7 +654,12 @@ fun ExportCenterScreen(
                 viewModel.updateExportSpec { it.copy(departmentFilter = if (idx == 0) null else depts[idx]) }
             }
 
-            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 val readChoices = listOf(null to "All status", EmployeeReadiness.READY to "Ready", EmployeeReadiness.PENDING to "Pending", EmployeeReadiness.BLOCKED to "Blocked")
                 readChoices.forEach { (r, label) ->
                     FilterChip(
@@ -656,7 +670,12 @@ fun ExportCenterScreen(
                 }
             }
 
-            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 ExportSortField.entries.forEach { sf ->
                     FilterChip(
                         selected = spec.sortField == sf,
@@ -686,7 +705,12 @@ fun ExportCenterScreen(
             }
 
             CrossSectionHeader("5. Columns & field preset")
-            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 ExportColumnPreset.entries.forEach { preset ->
                     FilterChip(
                         selected = spec.columnPreset == preset,

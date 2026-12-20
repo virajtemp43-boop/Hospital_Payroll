@@ -262,7 +262,13 @@ object PayStripRealmDb {
     private suspend fun backfillDeptCategorySalaryAndRbacIfNeeded(realm: Realm) {
         val dcCount = realm.query<DepartmentCategorySalaryRealm>().count().find()
         val rpCount = realm.query<RolePermissionRealm>().count().find()
-        if (dcCount > 0L && rpCount > 0L) return
+        val existingOps = realm.query<RolePermissionRealm>("roleName == $0", UserRole.OPERATOR.name).first().find()
+        val existingAdmin = realm.query<RolePermissionRealm>("roleName == $0", UserRole.ADMIN.name).first().find()
+        val needsRbacV6Upgrade = (existingOps != null &&
+            (!existingOps.permissionsCsv.contains(Permission.CREATE_PAYROLL_RUN.name) ||
+                existingOps.permissionsCsv.contains(Permission.EDIT_EMPLOYEE_PAYROLL.name))) ||
+            (existingAdmin != null && !existingAdmin.permissionsCsv.contains(Permission.VIEW_EMPLOYEE_DETAILS.name))
+        if (dcCount > 0L && rpCount > 0L && !needsRbacV6Upgrade) return
 
         val depts = realm.query<DepartmentRealm>().find().map { it.code }.ifEmpty { listOf("NUR", "LAB", "PHA", "ADM", "DOC", "SUP") }
         val cats = realm.query<EmploymentCategoryRealm>().find().map { it.name }.ifEmpty { listOf("Permanent", "Contract", "Part-time", "Visiting, per shift") }
@@ -287,6 +293,37 @@ object PayStripRealmDb {
                     copyToRealm(RolePermissionRealm().apply {
                         roleName = r.name
                         permissionsCsv = perms.joinToString(",") { it.name }
+                    }, UpdatePolicy.ALL)
+                }
+            } else if (needsRbacV6Upgrade) {
+                UserRole.entries.forEach { r ->
+                    val existing = query<RolePermissionRealm>("roleName == $0", r.name).first().find()
+                    val currentPerms = existing?.permissionsCsv?.split(",")
+                        ?.mapNotNull { t -> runCatching { Permission.valueOf(t.trim()) }.getOrNull() }
+                        ?.toSet()
+                        ?: RolePermissionPolicy.defaultRolePermissions[r].orEmpty()
+                    val upgraded = when (r) {
+                        UserRole.OPERATOR -> (currentPerms - RolePermissionPolicy.adminOnlyHrAndGovernance) +
+                            if (Permission.CALCULATE_PAYROLL in currentPerms) setOf(Permission.CREATE_PAYROLL_RUN) else emptySet()
+                        UserRole.ADMIN -> currentPerms + setOf(
+                            Permission.CREATE_PAYROLL_RUN,
+                            Permission.VIEW_EMPLOYEE_DETAILS,
+                            Permission.CALCULATE_PAYROLL,
+                            Permission.ENTER_MANUAL_INPUTS,
+                            Permission.EDIT_ATTENDANCE_INPUTS,
+                            Permission.IMPORT_FILES,
+                            Permission.FINALIZE_LOCK_PAYROLL,
+                            Permission.ISSUE_PAYSLIPS,
+                            Permission.REVIEW_EXCEPTIONS,
+                            Permission.MANAGE_ARREARS,
+                            Permission.ANSWER_PAY_QUESTIONS,
+                            Permission.REVIEW_CORRECTION_REQUESTS
+                        ) + RolePermissionPolicy.mandatoryPermissionsFor(r)
+                        UserRole.EMPLOYEE -> currentPerms + RolePermissionPolicy.mandatoryPermissionsFor(r)
+                    }
+                    copyToRealm(RolePermissionRealm().apply {
+                        roleName = r.name
+                        permissionsCsv = upgraded.joinToString(",") { it.name }
                     }, UpdatePolicy.ALL)
                 }
             }

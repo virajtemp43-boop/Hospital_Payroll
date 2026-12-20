@@ -11,6 +11,8 @@ enum class UserRole(val label: String, val summary: String) {
 }
 
 enum class Permission {
+    CREATE_PAYROLL_RUN,
+    VIEW_EMPLOYEE_DETAILS,
     VIEW_EMPLOYEE_PAYROLL,
     EDIT_EMPLOYEE_PAYROLL,
     EDIT_SALARY_STRUCTURES,

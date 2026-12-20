@@ -4,7 +4,9 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.oned.Code128Writer
 import com.google.zxing.qrcode.QRCodeWriter
 import com.hospitalpayroll.paystrip.data.security.PasswordHasher
+import com.hospitalpayroll.paystrip.domain.money.MoneyFormatter
 import com.hospitalpayroll.paystrip.domain.seed.CityCareSeedData
+import com.hospitalpayroll.paystrip.ui.theme.LocalizationDigits
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -62,5 +64,15 @@ class SecurityAndBarcodeTest {
             assertEquals(256, qrMatrix.width)
             assertEquals(256, qrMatrix.height)
         }
+    }
+
+    @Test
+    fun `gujarati numeral localization converts metrics while preserving staff codes and parses gujarati input`() {
+        assertEquals(
+            "₹૪૦,૪૫૦ • ૪૮ સ્ટાફ (HSP-1014 / CC-HSP-1014)",
+            LocalizationDigits.localizeDisplayNumbers("₹40,450 • 48 સ્ટાફ (HSP-1014 / CC-HSP-1014)", "gu")
+        )
+        assertEquals("₹40,450", LocalizationDigits.localizeDisplayNumbers("₹40,450", "en"))
+        assertEquals(MoneyFormatter.ofRupees(40450), MoneyFormatter.ofString("₹૪૦,૪૫૦"))
     }
 }

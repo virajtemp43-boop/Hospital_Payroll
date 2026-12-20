@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -42,6 +43,7 @@ import com.hospitalpayroll.paystrip.ui.theme.LocalLanguageCode
 import com.hospitalpayroll.paystrip.ui.theme.LocalPayStripColors
 import com.hospitalpayroll.paystrip.ui.theme.PayStripTypography
 import com.hospitalpayroll.paystrip.ui.theme.appStr
+import com.hospitalpayroll.paystrip.ui.theme.locDigits
 import java.time.Month
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -90,6 +92,7 @@ fun PayrollRunHomeScreen(
         else -> TagTone.PENDING
     }
     val activeRolePerms = snapshot.rolePermissions[snapshot.currentUser?.activeRole ?: UserRole.OPERATOR].orEmpty()
+    val canCreateRun = Permission.CREATE_PAYROLL_RUN in activeRolePerms
     val canInput = Permission.ENTER_MANUAL_INPUTS in activeRolePerms ||
         Permission.IMPORT_FILES in activeRolePerms ||
         Permission.EDIT_ATTENDANCE_INPUTS in activeRolePerms
@@ -100,7 +103,8 @@ fun PayrollRunHomeScreen(
     val canQuestions = Permission.ANSWER_PAY_QUESTIONS in activeRolePerms
     val canExceptions = Permission.REVIEW_EXCEPTIONS in activeRolePerms ||
         Permission.REVIEW_CORRECTION_REQUESTS in activeRolePerms
-    val canViewEmployeeFile = Permission.VIEW_EMPLOYEE_PAYROLL in activeRolePerms
+    val canViewEmployeeFile = Permission.VIEW_EMPLOYEE_PAYROLL in activeRolePerms ||
+        Permission.VIEW_EMPLOYEE_DETAILS in activeRolePerms
 
     Column(modifier = Modifier.fillMaxSize()) {
         HospitalTopBar(
@@ -150,7 +154,7 @@ fun PayrollRunHomeScreen(
                     HospitalTag(summary.state.localizedLabel(), statusTone)
                 }
                 Text(
-                    text = MoneyFormatter.formatInr(summary.netPayableTotal, includePaise),
+                    text = MoneyFormatter.formatInr(summary.netPayableTotal, includePaise).locDigits(),
                     style = PayStripTypography.AmountHero,
                     color = colors.ink
                 )
@@ -158,7 +162,7 @@ fun PayrollRunHomeScreen(
                     text = localizedText(
                         "Net payable for ${summary.includedCount} of ${summary.totalStaffCount} staff",
                         "${summary.totalStaffCount} માંથી ${summary.includedCount} સ્ટાફનો ચોખ્ખો પગાર"
-                    ),
+                    ).locDigits(),
                     style = PayStripTypography.Body,
                     color = colors.muted
                 )
@@ -169,7 +173,7 @@ fun PayrollRunHomeScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (canCalc) QuickActionTile(localizedText("New run", "નવો રન"), Icons.Rounded.AddCircleOutline, Modifier.weight(1f), onOpenNewRun)
+                    if (canCreateRun) QuickActionTile(localizedText("New run", "નવો રન"), Icons.Rounded.AddCircleOutline, Modifier.weight(1f).demoTarget("demo_new_run"), onOpenNewRun)
                     if (canInput) QuickActionTile(localizedText("Inputs", "ઇનપુટ્સ"), Icons.Rounded.EditNote, Modifier.weight(1f)) { onOpenInputs(null) }
                     if (canArrears) QuickActionTile(appStr(R.string.arrears), Icons.Rounded.Update, Modifier.weight(1f), onOpenArrears)
                 }
@@ -432,7 +436,7 @@ private fun QuickActionTile(
  * - Includes Paid Leave, Allowance, Deduction, and Reason fields on Manual
  * - Clamps File Import column indices safely and shows previous Import Batches
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PayrollInputsScreen(
     snapshot: PayrollAppSnapshot,
@@ -578,100 +582,236 @@ fun PayrollInputsScreen(
                                 TagTone.PENDING
                             )
                         }
-                        TactileButton(
-                            text = localizedText("Sync all from attendance calendar", "હાજરી કેલેન્ડરમાંથી બધા સિંક કરો"),
-                            style = TactileButtonStyle.SECONDARY,
-                            leadingIcon = Icons.Rounded.Sync,
-                            enabled = canManualInput,
-                            onClick = {
-                                viewModel.syncAllInputsFromAttendanceCalendar { res ->
-                                    feedbackBanner = when (res) {
-                                        is ActionResult.Success -> res.message to TagTone.READY
-                                        is ActionResult.Failure -> res.message to TagTone.BLOCKED
+
+                        // Unified Period Sync Action Banner
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = colors.primary.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.25f))
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(modifier = Modifier.size(38.dp), shape = CircleShape, color = colors.primary) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.Sync, contentDescription = null, tint = colors.onPrimary, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        localizedText("Auto-sync all 48 staff", "બધા સ્ટાફનું કેલેન્ડર સિંક"),
+                                        style = PayStripTypography.BodyBold,
+                                        color = colors.ink
+                                    )
+                                    Text(
+                                        localizedText("Pull payable & leave days from attendance calendar", "હાજરી કેલેન્ડરમાંથી ચૂકવવાપાત્ર દિવસો ભરો"),
+                                        style = PayStripTypography.Caption,
+                                        color = colors.muted
+                                    )
+                                }
+                                TextButton(
+                                    modifier = Modifier.demoTarget("demo_calendar_sync"),
+                                    enabled = canManualInput,
+                                    onClick = {
+                                        viewModel.syncAllInputsFromAttendanceCalendar { res ->
+                                            feedbackBanner = when (res) {
+                                                is ActionResult.Success -> res.message to TagTone.READY
+                                                is ActionResult.Failure -> res.message to TagTone.BLOCKED
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Text(localizedText("Sync now", "સિંક કરો").locDigits(), fontWeight = FontWeight.Bold, color = colors.primary)
+                                }
+                            }
+                        }
+
+                        CrossSectionHeader(localizedText("1. Employee & calendar summary", "૧. કર્મચારી અને હાજરી સારાંશ"))
+                        SectionBox {
+                            Column(modifier = Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                if (employeeOptions.isNotEmpty()) {
+                                    PayStripDropdownField(
+                                        label = appStr(R.string.role_employee),
+                                        selectedText = selectedEmp?.let { "${it.fullName}, ${it.employeeId}" } ?: "",
+                                        options = employeeOptions.map { "${it.fullName}, ${it.employeeId}" },
+                                        onSelect = { selectedEmpIdx = it; feedbackBanner = null }
+                                    )
+                                }
+                                if (selectedEmp != null) {
+                                    val empCal = remember(snapshot.attendanceDays, selectedEmp.employeeId, snapshot.activePeriod.periodId) {
+                                        snapshot.attendanceDays.filter { it.employeeId == selectedEmp.employeeId && it.periodId == snapshot.activePeriod.periodId }
+                                    }
+                                    val calP = empCal.count { it.state == AttendanceDayState.PRESENT }
+                                    val calPl = empCal.count { it.state == AttendanceDayState.PAID_LEAVE }
+                                    val calUl = empCal.count { it.state == AttendanceDayState.UNPAID_LEAVE }
+                                    HorizontalDivider(color = colors.line)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        StaffAvatarCanvas(selectedEmp.avatar, size = 40.dp, photoPath = selectedEmp.photoPath)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(selectedEmp.fullName, style = PayStripTypography.BodyBold, color = colors.ink)
+                                            Text("${selectedEmp.displayDepartmentName} • ${selectedEmp.designation}", style = PayStripTypography.Caption, color = colors.muted)
+                                        }
+                                        HospitalTag(
+                                            text = (existingCalc?.readiness ?: EmployeeReadiness.PENDING).localizedLabel(),
+                                            tone = when (existingCalc?.readiness) {
+                                                EmployeeReadiness.READY -> TagTone.READY
+                                                EmployeeReadiness.BLOCKED -> TagTone.BLOCKED
+                                                else -> TagTone.PENDING
+                                            }
+                                        )
+                                    }
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf(
+                                            Triple(localizedText("Present", "હાજર"), calP, colors.greenBg to colors.green),
+                                            Triple(localizedText("Paid", "પગારી"), calPl, Color(0xFFE0F2FE) to Color(0xFF0369A1)),
+                                            Triple(localizedText("Unpaid", "બિન-પગારી"), calUl, colors.redBg to colors.red)
+                                        ).forEach { (lbl, cnt, palette) ->
+                                            Surface(
+                                                modifier = Modifier.weight(1f),
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = palette.first
+                                            ) {
+                                                Text(
+                                                    text = "$lbl: $cnt".locDigits(),
+                                                    style = PayStripTypography.Caption,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = palette.second,
+                                                    textAlign = TextAlign.Center,
+                                                    modifier = Modifier.padding(vertical = 5.dp, horizontal = 4.dp),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
-                        )
-                        Text(localizedText("Edit payable days & leave for one employee — unpaid leave updates automatically.", "એક કર્મચારીના ચૂકવેલ દિવસો અને રજા દાખલ કરો — બિન-ચૂકવેલ રજા આપમેળે ગણાય છે."), style = PayStripTypography.Body, color = colors.ink)
-                        if (employeeOptions.isNotEmpty()) {
-                            PayStripDropdownField(
-                                label = appStr(R.string.role_employee),
-                                selectedText = selectedEmp?.let { "${it.fullName}, ${it.employeeId}" } ?: "",
-                                options = employeeOptions.map { "${it.fullName}, ${it.employeeId}" },
-                                onSelect = { selectedEmpIdx = it; feedbackBanner = null }
-                            )
                         }
-                        PayStripTextField(
-                            label = appStr(R.string.payable_days_req),
-                            value = payableDays,
-                            onValueChange = { next ->
-                                val clean = next.filter { ch -> ch.isDigit() }.take(2)
-                                payableDays = clean
-                                recomputeUnpaidIfAuto(daysStr = clean)
-                                feedbackBanner = null
-                            },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-                        )
-                        PayStripTextField(
-                            label = appStr(R.string.paid_leave_days),
-                            value = paidLeave,
-                            onValueChange = { next ->
-                                val clean = next.filter { ch -> ch.isDigit() }.take(2)
-                                paidLeave = clean
-                                recomputeUnpaidIfAuto(paidStr = clean)
-                                feedbackBanner = null
-                            },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-                        )
-                        if (manualUnpaidOverride) {
-                            PayStripTextField(
-                                label = appStr(R.string.unpaid_leave_days),
-                                value = unpaidLeave,
-                                onValueChange = { next ->
-                                    unpaidLeave = next.filter { ch -> ch.isDigit() }.take(2)
-                                    feedbackBanner = null
-                                },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-                            )
-                        } else {
-                            SectionBox {
-                                KeyValueRow(
-                                    label = appStr(R.string.unpaid_leave_days),
-                                    value = "$unpaidLeave (${localizedText("Auto", "આપમેળે")})",
-                                    showTopDivider = false,
-                                    valueColor = colors.primary
-                                )
+
+                        CrossSectionHeader(localizedText("2. Payable days & leave", "૨. ચૂકવવાપાત્ર દિવસો અને રજા"))
+                        SectionBox {
+                            Column(modifier = Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        PayStripTextField(
+                                            label = appStr(R.string.payable_days_req),
+                                            value = payableDays,
+                                            onValueChange = { next ->
+                                                val clean = next.filter { ch -> ch.isDigit() }.take(2)
+                                                payableDays = clean
+                                                recomputeUnpaidIfAuto(daysStr = clean)
+                                                feedbackBanner = null
+                                            },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                                        )
+                                    }
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        PayStripTextField(
+                                            label = appStr(R.string.paid_leave_days),
+                                            value = paidLeave,
+                                            onValueChange = { next ->
+                                                val clean = next.filter { ch -> ch.isDigit() }.take(2)
+                                                paidLeave = clean
+                                                recomputeUnpaidIfAuto(paidStr = clean)
+                                                feedbackBanner = null
+                                            },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                                        )
+                                    }
+                                }
+
+                                val accounted = (payableDays.toIntOrNull() ?: 0) + (paidLeave.toIntOrNull() ?: 0) + (unpaidLeave.toIntOrNull() ?: 0)
+                                val withinLimit = accounted <= snapshot.activePeriod.totalDays
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = colors.background,
+                                        border = BorderStroke(1.dp, colors.line)
+                                    ) {
+                                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                            Text(appStr(R.string.unpaid_leave_days).locDigits(), style = PayStripTypography.Caption, color = colors.muted)
+                                            Text(
+                                                "${unpaidLeave.ifBlank { "0" }} (${if (manualUnpaidOverride) localizedText("Manual", "મેન્યુઅલ") else localizedText("Auto", "આપમેળે")})".locDigits(),
+                                                style = PayStripTypography.BodyBold,
+                                                color = colors.primary
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (withinLimit) colors.greenBg else colors.redBg,
+                                        border = BorderStroke(1.dp, if (withinLimit) colors.readyBorder else colors.blockedBorder)
+                                    ) {
+                                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                            Text(appStr(R.string.days_accounted_for).locDigits(), style = PayStripTypography.Caption, color = if (withinLimit) colors.green else colors.red)
+                                            Text(
+                                                "$accounted / ${snapshot.activePeriod.totalDays}".locDigits(),
+                                                style = PayStripTypography.BodyBold,
+                                                color = if (withinLimit) colors.green else colors.red
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (manualUnpaidOverride) {
+                                    PayStripTextField(
+                                        label = appStr(R.string.unpaid_leave_days),
+                                        value = unpaidLeave,
+                                        onValueChange = { next ->
+                                            unpaidLeave = next.filter { ch -> ch.isDigit() }.take(2)
+                                            feedbackBanner = null
+                                        },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        manualUnpaidOverride = !manualUnpaidOverride
+                                        recomputeUnpaidIfAuto()
+                                    },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = manualUnpaidOverride,
+                                        onCheckedChange = {
+                                            manualUnpaidOverride = it
+                                            recomputeUnpaidIfAuto()
+                                        }
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        localizedText("Override unpaid leave manually", "બિન-ચૂકવેલ રજા મેન્યુઅલી બદલો"),
+                                        style = PayStripTypography.Caption,
+                                        color = colors.muted
+                                    )
+                                }
                             }
                         }
-                        val accounted = (payableDays.toIntOrNull() ?: 0) + (paidLeave.toIntOrNull() ?: 0) + (unpaidLeave.toIntOrNull() ?: 0)
+
+                        CrossSectionHeader(localizedText("3. Overtime & adjustments", "૩. ઓવરટાઇમ અને વધારાની નોંધ"))
                         SectionBox {
-                            KeyValueRow(appStr(R.string.days_accounted_for), "$accounted / ${snapshot.activePeriod.totalDays}", showTopDivider = false)
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                manualUnpaidOverride = !manualUnpaidOverride
-                                recomputeUnpaidIfAuto()
-                            },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Checkbox(
-                                checked = manualUnpaidOverride,
-                                onCheckedChange = {
-                                    manualUnpaidOverride = it
-                                    recomputeUnpaidIfAuto()
+                            Column(modifier = Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                PayStripTextField(appStr(R.string.overtime_hours), otHours, { otHours = it.filter { ch -> ch.isDigit() }.take(3); feedbackBanner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        PayStripTextField(appStr(R.string.allowance_opt), extraAllowance, { extraAllowance = it; feedbackBanner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                                    }
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        PayStripTextField(appStr(R.string.deduction_opt), extraDeduction, { extraDeduction = it; feedbackBanner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                                    }
                                 }
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                localizedText("Override unpaid leave manually", "બિન-ચૂકવેલ રજા મેન્યુઅલી બદલો"),
-                                style = PayStripTypography.Caption,
-                                color = colors.muted
-                            )
+                                PayStripTextField(appStr(R.string.reason_notes), reasonNote, { reasonNote = it }, placeholder = localizedText("Reason for adjustment or note", "ફેરફારનું કારણ અથવા નોંધ"))
+                            }
                         }
-                        PayStripTextField(appStr(R.string.overtime_hours), otHours, { otHours = it.filter { ch -> ch.isDigit() }.take(3); feedbackBanner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                        PayStripTextField(appStr(R.string.allowance_opt), extraAllowance, { extraAllowance = it; feedbackBanner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                        PayStripTextField(appStr(R.string.deduction_opt), extraDeduction, { extraDeduction = it; feedbackBanner = null }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                        PayStripTextField(appStr(R.string.reason_notes), reasonNote, { reasonNote = it }, placeholder = localizedText("Reason for adjustment or note", "ફેરફારનું કારણ અથવા નોંધ"))
 
                         TactileButton(appStr(R.string.review_entry), leadingIcon = Icons.Rounded.FactCheck, enabled = canManualInput, onClick = {
                             val d = payableDays.trim().toIntOrNull()
@@ -688,6 +828,64 @@ fun PayrollInputsScreen(
                     }
 
                     else -> {
+                    val stepTitles = listOf(
+                        localizedText("1. File", "૧. ફાઇલ"),
+                        localizedText("2. Columns", "૨. કૉલમ"),
+                        localizedText("3. Review", "૩. તપાસ"),
+                        localizedText("4. Done", "૪. પૂર્ણ")
+                    )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = colors.card,
+                        border = BorderStroke(1.dp, colors.line)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            stepTitles.forEachIndexed { idx, label ->
+                                val isCurrent = idx == importStep
+                                val isDone = idx < importStep
+                                val bg = when {
+                                    isCurrent -> colors.primary
+                                    isDone -> colors.greenBg
+                                    else -> colors.background
+                                }
+                                val fg = when {
+                                    isCurrent -> colors.onPrimary
+                                    isDone -> colors.green
+                                    else -> colors.muted
+                                }
+                                Surface(
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = bg,
+                                    border = BorderStroke(1.dp, if (isCurrent) colors.primary else if (isDone) colors.readyBorder else colors.line)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (isDone) {
+                                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = fg, modifier = Modifier.size(13.dp))
+                                            Spacer(Modifier.width(3.dp))
+                                        }
+                                        Text(
+                                            text = label.locDigits(),
+                                            style = PayStripTypography.Caption,
+                                            fontWeight = if (isCurrent || isDone) FontWeight.Bold else FontWeight.Medium,
+                                            color = fg,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     when (importStep) {
                         0 -> {
                             if (!canImportFiles) {
@@ -699,68 +897,204 @@ fun PayrollInputsScreen(
                                     TagTone.PENDING
                                 )
                             }
-                            Text(localizedText("Step 1 of 4. Choose a CSV or XLSX file for ${snapshot.activePeriod.label}.", "પગલું 1 / 4. ${snapshot.activePeriod.label} માટે CSV અથવા XLSX ફાઇલ પસંદ કરો."), style = PayStripTypography.BodyBold, color = colors.ink)
-                            SectionBox {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+
+                            CrossSectionHeader(localizedText("Upload attendance sheet", "હાજરી શીટ અપલોડ કરો"))
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(18.dp),
+                                color = colors.card,
+                                border = BorderStroke(1.5.dp, colors.primary.copy(alpha = 0.28f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(18.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Surface(
+                                        modifier = Modifier.size(56.dp),
+                                        shape = CircleShape,
+                                        color = colors.primary.copy(alpha = 0.12f)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Rounded.CloudUpload, contentDescription = null, tint = colors.primary, modifier = Modifier.size(28.dp))
+                                        }
+                                    }
                                     Text(
-                                        localizedText("Expected CSV / XLSX columns", "જરૂરી CSV / XLSX કૉલમ ફોર્મેટ"),
-                                        style = PayStripTypography.BodyBold,
-                                        color = colors.ink
+                                        text = localizedText("Import ${snapshot.activePeriod.label} Attendance", "${snapshot.activePeriod.label} હાજરી આયાત કરો"),
+                                        style = PayStripTypography.SectionTitle,
+                                        color = colors.ink,
+                                        textAlign = TextAlign.Center
                                     )
                                     Text(
-                                        "Emp_ID, Name, Days, OT_Hrs, Unpaid_Leave",
-                                        style = PayStripTypography.Code.copy(fontSize = 12.sp),
-                                        color = colors.primary
-                                    )
-                                    Text(
-                                        localizedText("Example: HSP-1002, Kiran Desai, 28, 4, 0", "ઉદાહરણ: HSP-1002, Kiran Desai, 28, 4, 0"),
+                                        text = localizedText(
+                                            "Pick a .csv or .xlsx spreadsheet exported from biometric devices or HR registers.",
+                                            "બાયોમેટ્રિક મશીન અથવા HR રજીસ્ટરમાંથી .csv અથવા .xlsx ફાઇલ પસંદ કરો."
+                                        ),
                                         style = PayStripTypography.Caption,
-                                        color = colors.muted
+                                        color = colors.muted,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    TactileButton(
+                                        text = appStr(R.string.choose_csv_xlsx),
+                                        leadingIcon = Icons.Rounded.UploadFile,
+                                        enabled = canImportFiles,
+                                        onClick = { filePicker.launch(arrayOf("*/*")) }
                                     )
                                 }
                             }
-                            TactileButton(appStr(R.string.choose_csv_xlsx), leadingIcon = Icons.Rounded.UploadFile, enabled = canImportFiles, onClick = {
-                                filePicker.launch(arrayOf("*/*"))
-                            })
-                            TactileButton(
-                                text = localizedText("Download / share CSV template", "CSV ટેમ્પલેટ ડાઉનલોડ / શેર કરો"),
-                                style = TactileButtonStyle.SECONDARY,
-                                leadingIcon = Icons.Rounded.Download,
-                                onClick = {
-                                    viewModel.exportInputTemplateCsv(context) { msg ->
-                                        feedbackBanner = msg to TagTone.READY
+
+                            CrossSectionHeader(localizedText("Professional CSV / XLSX table format", "પ્રોફેશનલ CSV / XLSX ટેબલ ફોર્મેટ"))
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                color = colors.card,
+                                border = BorderStroke(1.dp, colors.line)
+                            ) {
+                                Column {
+                                    // Table header bar
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(colors.primary.copy(alpha = 0.12f))
+                                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        listOf(
+                                            "Emp_ID *" to 1.15f,
+                                            "Name" to 1.35f,
+                                            "Days *" to 0.7f,
+                                            "OT" to 0.6f,
+                                            "UL" to 0.55f
+                                        ).forEach { (colTitle, w) ->
+                                            Text(
+                                                text = colTitle,
+                                                style = PayStripTypography.Code.copy(fontSize = 11.sp),
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.primary,
+                                                modifier = Modifier.weight(w),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
+                                    HorizontalDivider(color = colors.line)
+                                    val sampleGrid = listOf(
+                                        listOf("HSP-1002", "Kiran Desai", "28", "4", "0"),
+                                        listOf("HSP-1005", "Rohan Mehta", "30", "2", "1"),
+                                        listOf("HSP-1014", "Meera Shah", "31", "0", "0")
+                                    )
+                                    sampleGrid.forEachIndexed { rIdx, cells ->
+                                        if (rIdx > 0) HorizontalDivider(color = colors.line.copy(alpha = 0.65f))
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(if (rIdx % 2 == 1) colors.background.copy(alpha = 0.5f) else colors.card)
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            val weights = listOf(1.15f, 1.35f, 0.7f, 0.6f, 0.55f)
+                                            cells.forEachIndexed { cIdx, cellVal ->
+                                                Text(
+                                                    text = if (cIdx == 0) cellVal else cellVal.locDigits(),
+                                                    style = if (cIdx == 0) PayStripTypography.Code.copy(fontSize = 11.sp) else PayStripTypography.Caption,
+                                                    color = if (cIdx == 0) colors.primary else colors.ink,
+                                                    fontWeight = if (cIdx == 0) FontWeight.Bold else FontWeight.Normal,
+                                                    modifier = Modifier.weight(weights[cIdx]),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                    HorizontalDivider(color = colors.line)
+                                    Text(
+                                        text = localizedText(
+                                            "Supported: .csv & .xlsx • Template pre-fills all active staff rows cleanly.",
+                                            "સપોર્ટેડ: .csv અને .xlsx • ટેમ્પલેટમાં બધા સક્રિય સ્ટાફ પહેલેથી ભરેલા હોય છે."
+                                        ).locDigits(),
+                                        style = PayStripTypography.Caption.copy(fontSize = 11.sp),
+                                        color = colors.muted,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
                                 }
-                            )
-                            TactileButton(appStr(R.string.load_sample_csv), style = TactileButtonStyle.SECONDARY, onClick = {
-                                val parsed = viewModel.loadSampleImport()
-                                spreadsheet = parsed
-                                empColIdx = 0; daysColIdx = 2; otColIdx = 3; leaveColIdx = 4
-                                importStep = 1
-                                feedbackBanner = null
-                            })
+                            }
+
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TactileButton(
+                                    text = localizedText("CSV template", "CSV ટેમ્પલેટ"),
+                                    style = TactileButtonStyle.SECONDARY,
+                                    leadingIcon = Icons.Rounded.Download,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        viewModel.exportInputTemplateCsv(context) { msg ->
+                                            feedbackBanner = msg to TagTone.READY
+                                        }
+                                    }
+                                )
+                                TactileButton(
+                                    text = appStr(R.string.load_sample_csv),
+                                    style = TactileButtonStyle.SECONDARY,
+                                    leadingIcon = Icons.Rounded.AutoAwesome,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        val parsed = viewModel.loadSampleImport()
+                                        spreadsheet = parsed
+                                        empColIdx = 0; daysColIdx = 2; otColIdx = 3; leaveColIdx = 4
+                                        importStep = 1
+                                        feedbackBanner = null
+                                    }
+                                )
+                            }
                         }
                         1 -> {
                             val sheet = spreadsheet
                             if (sheet == null || sheet.headers.isEmpty()) {
                                 importStep = 0
                             } else {
-                                Text(localizedText("Step 2 of 4. Match your columns (${sheet.fileName}).", "પગલું 2 / 4. કૉલમ જોડો (${sheet.fileName})."), style = PayStripTypography.BodyBold, color = colors.ink)
+                                CrossSectionHeader(localizedText("Match spreadsheet columns", "સ્પ્રેડશીટ કૉલમ જોડો"))
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = colors.card,
+                                    border = BorderStroke(1.dp, colors.line)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Surface(modifier = Modifier.size(40.dp), shape = RoundedCornerShape(10.dp), color = colors.primary.copy(alpha = 0.12f)) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(Icons.Rounded.TableView, contentDescription = null, tint = colors.primary)
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(sheet.fileName, style = PayStripTypography.BodyBold, color = colors.ink)
+                                            Text(localizedText("${sheet.rows.size} rows detected • ${sheet.headers.size} columns", "${sheet.rows.size} હરોળ • ${sheet.headers.size} કૉલમ"), style = PayStripTypography.Caption, color = colors.muted)
+                                        }
+                                    }
+                                }
                                 val colNames = sheet.headers.mapIndexed { idx, h -> "Column ${'A' + idx}: $h" }
                                 val safeEmpCol = empColIdx.coerceIn(0, colNames.lastIndex)
                                 val safeDaysCol = daysColIdx.coerceIn(0, colNames.lastIndex)
                                 val safeOtCol = otColIdx.coerceIn(0, colNames.lastIndex)
-                                PayStripDropdownField(appStr(R.string.employee_id), colNames[safeEmpCol], colNames) { empColIdx = it }
-                                PayStripDropdownField(appStr(R.string.payable_days), colNames[safeDaysCol], colNames) { daysColIdx = it }
-                                PayStripDropdownField(appStr(R.string.overtime_hours), colNames[safeOtCol], colNames) { otColIdx = it }
-                                TactileButton(appStr(R.string.validate_rows_fmt, sheet.rows.size), leadingIcon = Icons.Rounded.Rule, onClick = {
-                                    importPreview = viewModel.buildImportPreview(
-                                        sheet, safeEmpCol, safeDaysCol, safeOtCol,
-                                        if (leaveColIdx in sheet.headers.indices) leaveColIdx else null
-                                    )
-                                    importStep = 2
-                                })
-                                TactileButton(appStr(R.string.choose_another_file), style = TactileButtonStyle.SECONDARY, onClick = { importStep = 0 })
+                                SectionBox {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+                                        PayStripDropdownField(appStr(R.string.employee_id), colNames[safeEmpCol], colNames) { empColIdx = it }
+                                        PayStripDropdownField(appStr(R.string.payable_days), colNames[safeDaysCol], colNames) { daysColIdx = it }
+                                        PayStripDropdownField(appStr(R.string.overtime_hours), colNames[safeOtCol], colNames) { otColIdx = it }
+                                    }
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TactileButton(appStr(R.string.choose_another_file), style = TactileButtonStyle.SECONDARY, modifier = Modifier.weight(1f), onClick = { importStep = 0 })
+                                    TactileButton(appStr(R.string.validate_rows_fmt, sheet.rows.size), leadingIcon = Icons.Rounded.Rule, modifier = Modifier.weight(1.3f), onClick = {
+                                        importPreview = viewModel.buildImportPreview(
+                                            sheet, safeEmpCol, safeDaysCol, safeOtCol,
+                                            if (leaveColIdx in sheet.headers.indices) leaveColIdx else null
+                                        )
+                                        importStep = 2
+                                    })
+                                }
                             }
                         }
                         2 -> {
@@ -768,15 +1102,46 @@ fun PayrollInputsScreen(
                             if (prev == null) {
                                 importStep = 0
                             } else {
-                                Text(localizedText("Step 3 of 4. Check before importing.", "પગલું 3 / 4. આયાત પહેલાં તપાસો."), style = PayStripTypography.BodyBold, color = colors.ink)
+                                CrossSectionHeader(localizedText("Validation summary", "માન્યતા સારાંશ"))
                                 if (prev.duplicateBatchDetected) {
                                     StatusNoteBanner(localizedText("This exact file was already imported. Re-importing is blocked.", "આ જ ફાઇલ પહેલેથી આયાત થઈ ચૂકી છે. ફરીથી આયાત અવરોધિત છે."), TagTone.BLOCKED)
                                 }
-                                SectionBox {
-                                    KeyValueRow(appStr(R.string.accepted), prev.acceptedCount.toString(), showTopDivider = false)
-                                    KeyValueRow(appStr(R.string.accepted_with_warnings), prev.warningCount.toString())
-                                    KeyValueRow(appStr(R.string.rejected), prev.rejectedCount.toString())
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Surface(
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = colors.greenBg,
+                                        border = BorderStroke(1.dp, colors.readyBorder)
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text("${prev.acceptedCount}".locDigits(), style = PayStripTypography.PageTitle, color = colors.green)
+                                            Text(appStr(R.string.accepted), style = PayStripTypography.Caption, color = colors.green, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                    Surface(
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = colors.amberBg,
+                                        border = BorderStroke(1.dp, colors.pendingBorder)
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text("${prev.warningCount}".locDigits(), style = PayStripTypography.PageTitle, color = colors.amber)
+                                            Text(localizedText("Warnings", "ચેતવણી"), style = PayStripTypography.Caption, color = colors.amber, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                    Surface(
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = colors.redBg,
+                                        border = BorderStroke(1.dp, colors.blockedBorder)
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text("${prev.rejectedCount}".locDigits(), style = PayStripTypography.PageTitle, color = colors.red)
+                                            Text(appStr(R.string.rejected), style = PayStripTypography.Caption, color = colors.red, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
                                 }
+                                CrossSectionHeader(localizedText("Row checks (${prev.rows.size})", "હરોળ તપાસ (${prev.rows.size})"))
                                 SectionBox {
                                     prev.rows.forEachIndexed { idx, row ->
                                         if (idx > 0) HorizontalDivider(color = colors.line)
@@ -785,7 +1150,7 @@ fun PayrollInputsScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
-                                                Text("Row ${row.rowNumber}: ${row.employeeId}", style = PayStripTypography.BodyBold, color = colors.ink)
+                                                Text("Row ${row.rowNumber} • ${row.employeeId}", style = PayStripTypography.BodyBold, color = colors.ink)
                                                 Text(row.message, style = PayStripTypography.Caption, color = colors.muted)
                                             }
                                             val tone = when (row.verdict) {
@@ -797,34 +1162,47 @@ fun PayrollInputsScreen(
                                         }
                                     }
                                 }
-                                TactileButton(appStr(R.string.download_error_report), style = TactileButtonStyle.SECONDARY, onClick = {
-                                    viewModel.exportImportErrors(context, prev) { msg ->
-                                        errorSheetText = msg
-                                        showErrorSheet = true
-                                    }
-                                })
-                                val importCount = prev.acceptedCount + prev.warningCount
-                                TactileButton(
-                                    text = localizedText("Import $importCount rows", "$importCount હરોળ આયાત કરો"),
-                                    enabled = importCount > 0 && !prev.duplicateBatchDetected,
-                                    onClick = {
-                                        viewModel.commitImportBatch(prev) { res ->
-                                            when (res) {
-                                                is ActionResult.Success -> {
-                                                    feedbackBanner = "Step 4 of 4. ${res.message}" to TagTone.READY
-                                                    importStep = 3
-                                                }
-                                                is ActionResult.Failure -> {
-                                                    feedbackBanner = res.message to TagTone.BLOCKED
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TactileButton(appStr(R.string.download_error_report), style = TactileButtonStyle.SECONDARY, modifier = Modifier.weight(1f), onClick = {
+                                        viewModel.exportImportErrors(context, prev) { msg ->
+                                            errorSheetText = msg
+                                            showErrorSheet = true
+                                        }
+                                    })
+                                    val importCount = prev.acceptedCount + prev.warningCount
+                                    TactileButton(
+                                        text = localizedText("Import $importCount rows", "$importCount હરોળ આયાત કરો"),
+                                        leadingIcon = Icons.Rounded.CheckCircle,
+                                        enabled = importCount > 0 && !prev.duplicateBatchDetected,
+                                        modifier = Modifier.weight(1.2f),
+                                        onClick = {
+                                            viewModel.commitImportBatch(prev) { res ->
+                                                when (res) {
+                                                    is ActionResult.Success -> {
+                                                        feedbackBanner = res.message to TagTone.READY
+                                                        importStep = 3
+                                                    }
+                                                    is ActionResult.Failure -> {
+                                                        feedbackBanner = res.message to TagTone.BLOCKED
+                                                    }
                                                 }
                                             }
                                         }
-                                    }
-                                )
+                                    )
+                                }
                             }
                         }
                         3 -> {
-                            TactileButton(appStr(R.string.import_another_file), style = TactileButtonStyle.SECONDARY, onClick = {
+                            ClipboardChartCard {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Icon(Icons.Rounded.Verified, contentDescription = null, tint = colors.green, modifier = Modifier.size(28.dp))
+                                    Column {
+                                        Text(localizedText("Import applied to payroll", "આયાત પેરોલમાં લાગુ થઈ ગઈ"), style = PayStripTypography.SectionTitle, color = colors.ink)
+                                        Text(localizedText("${snapshot.activePeriod.label} draft totals recalculated automatically.", "${snapshot.activePeriod.label} ડ્રાફ્ટ ગણતરી આપમેળે અપડેટ થઈ."), style = PayStripTypography.Caption, color = colors.muted)
+                                    }
+                                }
+                            }
+                            TactileButton(appStr(R.string.import_another_file), style = TactileButtonStyle.SECONDARY, leadingIcon = Icons.Rounded.UploadFile, onClick = {
                                 importStep = 0
                                 feedbackBanner = null
                             })
@@ -836,13 +1214,19 @@ fun PayrollInputsScreen(
                         SectionBox {
                             snapshot.importBatches.forEachIndexed { idx, b ->
                                 if (idx > 0) HorizontalDivider(color = colors.line)
-                                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                                    Text("${b.batchId} • ${b.fileName}", style = PayStripTypography.BodyBold, color = colors.ink)
-                                    Text(
-                                        "${b.acceptedCount} accepted, ${b.warningCount} warning, ${b.rejectedCount} rejected • ${b.uploadedBy} (${b.uploadedAtLabel})",
-                                        style = PayStripTypography.Caption,
-                                        color = colors.muted
-                                    )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("${b.batchId} • ${b.fileName}", style = PayStripTypography.BodyBold, color = colors.ink)
+                                        Text(
+                                            "${b.acceptedCount} accepted • ${b.warningCount} warn • ${b.rejectedCount} rejected • ${b.uploadedBy}",
+                                            style = PayStripTypography.Caption,
+                                            color = colors.muted
+                                        )
+                                    }
+                                    HospitalTag(b.uploadedAtLabel, TagTone.READY)
                                 }
                             }
                         }
@@ -1147,7 +1531,7 @@ fun CalculationPreviewScreen(
             )
 
             if (activeTab == 0) {
-                ClipboardChartCard {
+                ClipboardChartCard(modifier = Modifier.demoTarget("demo_preview_calc")) {
                     Text("Net payable, ${summary.period.label}", style = PayStripTypography.BodyBold, color = colors.ink)
                     Text(MoneyFormatter.formatInr(summary.netPayableTotal, includePaise), style = PayStripTypography.AmountHero, color = colors.ink)
                     Text(

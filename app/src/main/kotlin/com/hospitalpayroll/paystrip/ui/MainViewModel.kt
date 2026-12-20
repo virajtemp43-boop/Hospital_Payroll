@@ -318,7 +318,12 @@ class MainViewModel(
     }
 
     fun signOut() {
+        repository.setDemoRoleOverride(null)
         repository.signOut()
+    }
+
+    fun setDemoRoleOverride(role: UserRole?) {
+        repository.setDemoRoleOverride(role)
     }
 
     fun saveInput(

@@ -16,7 +16,10 @@ object MoneyFormatter {
         BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP)
 
     fun ofString(raw: String): BigDecimal? {
-        val cleaned = raw.trim().replace(",", "").replace("₹", "")
+        val ascii = raw.map { ch ->
+            if (ch in '\u0AE6'..'\u0AEF') Char('0'.code + (ch.code - '\u0AE6'.code)) else ch
+        }.joinToString("")
+        val cleaned = ascii.trim().replace(",", "").replace("₹", "")
         if (cleaned.isEmpty()) return null
         return runCatching { BigDecimal(cleaned).setScale(2, RoundingMode.HALF_UP) }.getOrNull()
     }

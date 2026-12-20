@@ -45,9 +45,14 @@ import com.hospitalpayroll.paystrip.data.notify.PayStripNotificationHelper
 import com.hospitalpayroll.paystrip.data.repository.PayrollAppSnapshot
 import com.hospitalpayroll.paystrip.domain.model.AppNoticeRecord
 import com.hospitalpayroll.paystrip.domain.model.NoticePriority
+import com.hospitalpayroll.paystrip.domain.model.Permission
 import com.hospitalpayroll.paystrip.domain.model.SyncStatus
 import com.hospitalpayroll.paystrip.domain.model.UserRole
 import com.hospitalpayroll.paystrip.ui.MainViewModel
+import com.hospitalpayroll.paystrip.ui.components.DemoTargetRegistry
+import com.hospitalpayroll.paystrip.ui.components.GuidedDemoOverlay
+import com.hospitalpayroll.paystrip.ui.components.HospitalDemoTourSteps
+import com.hospitalpayroll.paystrip.ui.components.LocalDemoTargetRegistry
 import com.hospitalpayroll.paystrip.ui.components.SyncStatusBanner
 import com.hospitalpayroll.paystrip.ui.screens.*
 import com.hospitalpayroll.paystrip.ui.theme.LocalPayStripColors
@@ -158,22 +163,56 @@ private fun PayStripShell(
     val config = LocalConfiguration.current
     val isTablet = config.screenWidthDp >= 600
 
-    LaunchedEffect(user?.userId) {
-        if (user != null && currentRoute == Routes.LOGIN) {
+    val demoTargetRegistry = remember { DemoTargetRegistry() }
+    var demoActive by remember { mutableStateOf(false) }
+    var demoStepIdx by remember { mutableIntStateOf(0) }
+    var demoStartedLoggedOut by remember { mutableStateOf(false) }
+    val demoSteps = HospitalDemoTourSteps.steps
+
+    val startDemoTour: () -> Unit = {
+        demoStartedLoggedOut = snap.currentUser == null || currentRoute == Routes.LOGIN
+        demoStepIdx = 0
+        demoActive = true
+    }
+    val endDemoTour: () -> Unit = {
+        demoActive = false
+        viewModel.setDemoRoleOverride(null)
+        val fallbackRole = snap.currentUser?.activeRole ?: UserRole.OPERATOR
+        val dest = if (demoStartedLoggedOut) Routes.LOGIN else Routes.homeForRole(fallbackRole)
+        navController.navigate(dest) {
+            popUpTo(0) { inclusive = true }
+        }
+    }
+
+    LaunchedEffect(demoActive, demoStepIdx) {
+        if (demoActive && demoStepIdx in demoSteps.indices) {
+            val step = demoSteps[demoStepIdx]
+            viewModel.setDemoRoleOverride(step.roleToPreview)
+            navController.navigate(step.route) {
+                launchSingleTop = true
+            }
+        }
+    }
+
+    LaunchedEffect(user?.userId, demoActive) {
+        if (!demoActive && user != null && currentRoute == Routes.LOGIN) {
             navController.navigate(Routes.homeForRole(user.activeRole)) {
                 popUpTo(Routes.LOGIN) { inclusive = true }
             }
         }
     }
 
-    val navItems = remember(user?.activeRole) {
+    val activeRolePerms = snap.rolePermissions[user?.activeRole].orEmpty()
+    val navItems = remember(user?.activeRole, activeRolePerms) {
         when (user?.activeRole) {
-            UserRole.OPERATOR -> listOf(
-                BottomNavItem(Routes.PAYROLL_RUN, R.string.nav_payroll, Icons.Rounded.ReceiptLong),
-                BottomNavItem(Routes.EMPLOYEES, R.string.nav_employees, Icons.Rounded.Groups),
-                BottomNavItem(Routes.REPORTS, R.string.nav_reports, Icons.Rounded.BarChart),
-                BottomNavItem(Routes.PROFILE, R.string.nav_account, Icons.Rounded.Badge)
-            )
+            UserRole.OPERATOR -> buildList {
+                add(BottomNavItem(Routes.PAYROLL_RUN, R.string.nav_payroll, Icons.Rounded.ReceiptLong))
+                add(BottomNavItem(Routes.EMPLOYEES, R.string.nav_employees, Icons.Rounded.Groups))
+                if (Permission.VIEW_REPORTS in activeRolePerms) {
+                    add(BottomNavItem(Routes.REPORTS, R.string.nav_reports, Icons.Rounded.BarChart))
+                }
+                add(BottomNavItem(Routes.PROFILE, R.string.nav_account, Icons.Rounded.Badge))
+            }
             UserRole.ADMIN -> listOf(
                 BottomNavItem(Routes.ADMIN_HOME, R.string.nav_home, Icons.Rounded.LocalHospital),
                 BottomNavItem(Routes.EMPLOYEES, R.string.nav_staff, Icons.Rounded.Groups),
@@ -207,6 +246,8 @@ private fun PayStripShell(
     val transitionSpec = tween<androidx.compose.ui.unit.IntOffset>(260, easing = FastOutSlowInEasing)
 
     Surface(modifier = Modifier.fillMaxSize(), color = colors.background) {
+        CompositionLocalProvider(LocalDemoTargetRegistry provides demoTargetRegistry) {
+        Box(modifier = Modifier.fillMaxSize()) {
         Row(modifier = Modifier.fillMaxSize()) {
             if (isTablet && showTopLevelNav) {
                 NavigationRail(containerColor = colors.card) {
@@ -268,6 +309,7 @@ private fun PayStripShell(
                                         popUpTo(Routes.LOGIN) { inclusive = true }
                                     }
                                 },
+                                onStartDemo = startDemoTour,
                                 onOpenAbout = { navController.navigate(Routes.ABOUT_DEVELOPER) }
                             )
                         }
@@ -359,6 +401,8 @@ private fun PayStripShell(
                                 onOpenNotices = { navController.navigate(Routes.NOTICES) },
                                 onOpenSettings = { navController.navigate(Routes.APP_SETTINGS) },
                                 onOpenStates = { navController.navigate(Routes.OFFLINE_ERRORS) },
+                                onOpenMyPayslips = { navController.navigate(Routes.PAYSLIP_ARCHIVE) },
+                                onStartDemo = startDemoTour,
                                 onOpenAbout = { navController.navigate(Routes.ABOUT_DEVELOPER) },
                                 onOpenRecognition = { navController.navigate(Routes.RECOGNITION) },
                                 onRoleSwitched = { nextRole ->
@@ -399,6 +443,7 @@ private fun PayStripShell(
                                 onOpenExportCenter = { navigateTop(Routes.EXPORT_CENTER) },
                                 onOpenCalculationAudit = { navController.navigate(Routes.CALCULATION_AUDIT) },
                                 onOpenPayments = { navController.navigate(Routes.PAYMENTS) },
+                                onOpenNewRun = { navController.navigate(Routes.NEW_RUN) },
                                 onOpenPayrollRun = { navController.navigate(Routes.PAYROLL_RUN) },
                                 onOpenPayrollInputs = { navController.navigate(Routes.addInputs()) },
                                 onOpenFinalizeLock = { navController.navigate(Routes.FINALIZE_LOCK) },
@@ -726,6 +771,8 @@ private fun PayStripShell(
                                 onOpenAuditLog = { navController.navigate(Routes.AUDIT_LOG) },
                                 onOpenUsers = { navController.navigate(Routes.USERS_ROLES) },
                                 onOpenStates = { navController.navigate(Routes.OFFLINE_ERRORS) },
+                                onOpenMyPayslips = { navController.navigate(Routes.PAYSLIP_ARCHIVE) },
+                                onStartDemo = startDemoTour,
                                 onOpenAbout = { navController.navigate(Routes.ABOUT_DEVELOPER) },
                                 onSignedOut = {
                                     navController.navigate(Routes.LOGIN) {
@@ -901,6 +948,23 @@ private fun PayStripShell(
                     }
                 }
             }
+        }
+        GuidedDemoOverlay(
+            visible = demoActive,
+            stepIndex = demoStepIdx,
+            steps = demoSteps,
+            registry = demoTargetRegistry,
+            onPrevious = { if (demoStepIdx > 0) demoStepIdx-- },
+            onNext = {
+                if (demoStepIdx < demoSteps.lastIndex) {
+                    demoStepIdx++
+                } else {
+                    endDemoTour()
+                }
+            },
+            onClose = endDemoTour
+        )
+        }
         }
     }
 }

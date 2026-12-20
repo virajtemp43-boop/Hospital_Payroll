@@ -66,6 +66,7 @@ import com.hospitalpayroll.paystrip.ui.theme.LocalPayStripColors
 import com.hospitalpayroll.paystrip.ui.theme.LocalReducedMotion
 import com.hospitalpayroll.paystrip.ui.theme.PayStripTypography
 import com.hospitalpayroll.paystrip.ui.theme.appStr
+import com.hospitalpayroll.paystrip.ui.theme.locDigits
 import java.io.File
 
 @Composable
@@ -169,7 +170,7 @@ fun HospitalTopBar(
                 }
 
                 Text(
-                    text = title,
+                    text = title.locDigits(),
                     style = PayStripTypography.PageTitle,
                     color = Color.White,
                     maxLines = 1,
@@ -213,7 +214,7 @@ fun HospitalTopBar(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = unreadNoticeCount.toString(),
+                                    text = unreadNoticeCount.locDigits(),
                                     color = colors.badgeYellowInk,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
@@ -300,7 +301,7 @@ fun CrossSectionHeader(text: String, modifier: Modifier = Modifier) {
         )
         Spacer(Modifier.width(8.dp))
         Text(
-            text = text,
+            text = text.locDigits(),
             style = PayStripTypography.SectionTitle,
             color = if (colors.isDark) colors.primary else Color(0xFF0A5C5A)
         )
@@ -389,7 +390,7 @@ fun TactileButton(
                     Spacer(Modifier.width(8.dp))
                 }
                 Text(
-                    text = text,
+                    text = text.locDigits(),
                     color = if (enabled) fgColor else fgColor.copy(alpha = 0.55f),
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
@@ -428,7 +429,7 @@ fun HospitalTag(text: String, tone: TagTone, modifier: Modifier = Modifier) {
     ) {
         Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(13.dp))
         Text(
-            text = text,
+            text = text.locDigits(),
             color = fg,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
@@ -456,7 +457,7 @@ fun StatusNoteBanner(text: String, tone: TagTone, modifier: Modifier = Modifier)
     ) {
         Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(18.dp))
         Text(
-            text = text,
+            text = text.locDigits(),
             color = fg,
             style = PayStripTypography.Body,
             fontWeight = FontWeight.Medium,
@@ -545,13 +546,13 @@ fun KeyValueRow(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = label,
+                text = label.locDigits(),
                 style = PayStripTypography.Body,
                 color = colors.ink,
                 modifier = Modifier.weight(1f).padding(end = 12.dp)
             )
             Text(
-                text = value,
+                text = if (useMonospaceValue) value else value.locDigits(),
                 style = if (useMonospaceValue) PayStripTypography.Code else PayStripTypography.BodyBold,
                 color = valueColor ?: colors.ink,
                 textAlign = TextAlign.End,
@@ -872,7 +873,7 @@ fun HospitalIdBadge(
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
             Text(
-                text = subtitle,
+                text = subtitle.locDigits(),
                 style = PayStripTypography.Body,
                 color = colors.muted,
                 textAlign = TextAlign.Center,
@@ -1048,7 +1049,7 @@ fun SyncStatusBanner(
             Icon(Icons.Rounded.CloudOff, contentDescription = null, tint = colors.amber, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(
-                text = text,
+                text = text.locDigits(),
                 color = colors.amber,
                 style = PayStripTypography.Caption,
                 fontWeight = FontWeight.SemiBold,
@@ -1084,7 +1085,7 @@ fun FilterTabRow(
                 ) {
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = label,
+                        text = label.locDigits(),
                         color = if (selected) colors.primary else colors.muted,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
@@ -1184,7 +1185,7 @@ fun PayStripDropdownField(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = selectedText.ifBlank { appStr(R.string.select_option) },
+                        text = selectedText.ifBlank { appStr(R.string.select_option) }.locDigits(),
                         style = PayStripTypography.Body,
                         color = colors.ink,
                         modifier = Modifier.weight(1f)
@@ -1199,7 +1200,7 @@ fun PayStripDropdownField(
             ) {
                 options.forEachIndexed { idx, option ->
                     DropdownMenuItem(
-                        text = { Text(option, color = colors.ink) },
+                        text = { Text(option.locDigits(), color = colors.ink) },
                         onClick = {
                             expanded = false
                             onSelect(idx)
@@ -1378,7 +1379,7 @@ fun FloatingFeedbackBanner(
                 ) {
                     Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
                     Text(
-                        text = msg,
+                        text = msg.locDigits(),
                         style = PayStripTypography.BodyBold,
                         color = colors.ink,
                         modifier = Modifier.weight(1f)

@@ -10,12 +10,38 @@ import com.hospitalpayroll.paystrip.domain.model.UserRole
  */
 object RolePermissionPolicy {
 
+    val adminOnlyHrAndGovernance: Set<Permission> = setOf(
+        Permission.EDIT_EMPLOYEE_PAYROLL,
+        Permission.ARCHIVE_DELETE_EMPLOYEE,
+        Permission.MANAGE_DEPARTMENTS,
+        Permission.MANAGE_USERS_ROLES,
+        Permission.MANAGE_PAYROLL_SETTINGS,
+        Permission.MANAGE_NOTICES,
+        Permission.MANAGE_RECOGNITION,
+        Permission.VIEW_AUDIT_LOG
+    )
+
     val defaultRolePermissions: Map<UserRole, Set<Permission>> = mapOf(
         UserRole.EMPLOYEE to setOf(
             Permission.VIEW_OWN_PAYSLIP
         ),
         UserRole.OPERATOR to setOf(
             Permission.VIEW_OWN_PAYSLIP,
+            Permission.VIEW_EMPLOYEE_PAYROLL,
+            Permission.EDIT_SALARY_STRUCTURES,
+            Permission.ENTER_MANUAL_INPUTS,
+            Permission.IMPORT_FILES,
+            Permission.EDIT_ATTENDANCE_INPUTS,
+            Permission.CALCULATE_PAYROLL,
+            Permission.REVIEW_EXCEPTIONS,
+            Permission.MANAGE_ARREARS,
+            Permission.ANSWER_PAY_QUESTIONS,
+            Permission.REVIEW_CORRECTION_REQUESTS
+        ),
+        UserRole.ADMIN to setOf(
+            Permission.VIEW_OWN_PAYSLIP,
+            Permission.CREATE_PAYROLL_RUN,
+            Permission.VIEW_EMPLOYEE_DETAILS,
             Permission.VIEW_EMPLOYEE_PAYROLL,
             Permission.EDIT_EMPLOYEE_PAYROLL,
             Permission.EDIT_SALARY_STRUCTURES,
@@ -28,23 +54,15 @@ object RolePermissionPolicy {
             Permission.ISSUE_PAYSLIPS,
             Permission.RECORD_PAYMENTS,
             Permission.VIEW_REPORTS,
-            Permission.EXPORT_RECORDS,
-            Permission.MANAGE_ARREARS,
-            Permission.ANSWER_PAY_QUESTIONS,
-            Permission.REVIEW_CORRECTION_REQUESTS
-        ),
-        UserRole.ADMIN to setOf(
-            Permission.VIEW_OWN_PAYSLIP,
-            Permission.VIEW_EMPLOYEE_PAYROLL,
-            Permission.EDIT_EMPLOYEE_PAYROLL,
-            Permission.RECORD_PAYMENTS,
-            Permission.VIEW_REPORTS,
             Permission.VIEW_AUDIT_LOG,
             Permission.MANAGE_USERS_ROLES,
             Permission.MANAGE_DEPARTMENTS,
             Permission.MANAGE_NOTICES,
             Permission.ARCHIVE_DELETE_EMPLOYEE,
             Permission.MANAGE_PAYROLL_SETTINGS,
+            Permission.MANAGE_ARREARS,
+            Permission.ANSWER_PAY_QUESTIONS,
+            Permission.REVIEW_CORRECTION_REQUESTS,
             Permission.EXPORT_RECORDS,
             Permission.MANAGE_RECOGNITION
         )
@@ -55,21 +73,32 @@ object RolePermissionPolicy {
 
     fun mandatoryPermissionsFor(role: UserRole): Set<Permission> = when (role) {
         UserRole.EMPLOYEE -> setOf(Permission.VIEW_OWN_PAYSLIP)
-        UserRole.ADMIN -> setOf(
-            Permission.MANAGE_USERS_ROLES,
-            Permission.MANAGE_PAYROLL_SETTINGS,
-            Permission.VIEW_AUDIT_LOG
-        )
+        UserRole.ADMIN -> adminOnlyHrAndGovernance + Permission.VIEW_EMPLOYEE_DETAILS
         UserRole.OPERATOR -> emptySet()
     }
 
     fun isMandatoryPermission(role: UserRole, permission: Permission): Boolean =
         permission in mandatoryPermissionsFor(role)
 
+    fun isRoleEligibleForPermission(role: UserRole, permission: Permission): Boolean = when (role) {
+        UserRole.ADMIN -> true
+        UserRole.OPERATOR -> permission !in adminOnlyHrAndGovernance
+        UserRole.EMPLOYEE -> permission !in adminOnlyHrAndGovernance &&
+            permission != Permission.EDIT_EMPLOYEE_PAYROLL &&
+            permission != Permission.VIEW_EMPLOYEE_DETAILS
+    }
+
     fun resolveWithGuardrails(overrides: Map<UserRole, Set<Permission>>): Map<UserRole, Set<Permission>> =
         UserRole.entries.associateWith { role ->
-            val base = overrides[role] ?: defaultRolePermissions[role].orEmpty()
-            base + mandatoryPermissionsFor(role)
+            val raw = overrides[role] ?: defaultRolePermissions[role].orEmpty()
+            val cleaned = if (role == UserRole.OPERATOR) {
+                raw - adminOnlyHrAndGovernance
+            } else if (role == UserRole.EMPLOYEE) {
+                raw - adminOnlyHrAndGovernance
+            } else {
+                raw
+            }
+            cleaned + mandatoryPermissionsFor(role)
         }
 
     fun setConfiguredPermissions(overrides: Map<UserRole, Set<Permission>>) {

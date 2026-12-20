@@ -55,6 +55,7 @@ import com.hospitalpayroll.paystrip.ui.theme.appStr
 fun LoginScreen(
     viewModel: MainViewModel,
     onSignedIn: (UserRole) -> Unit,
+    onStartDemo: () -> Unit = {},
     onOpenAbout: () -> Unit = {}
 ) {
     val colors = LocalPayStripColors.current
@@ -217,6 +218,13 @@ fun LoginScreen(
                 }
             }
 
+            TactileButton(
+                text = localizedText("Interactive App Walkthrough (Demo)", "ઇન્ટરેક્ટિવ એપ ડેમો ટૂર"),
+                style = TactileButtonStyle.SECONDARY,
+                leadingIcon = Icons.Rounded.PlayCircle,
+                onClick = onStartDemo
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                 horizontalArrangement = Arrangement.Center
@@ -243,6 +251,8 @@ fun ProfileScreen(
     onOpenNotices: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenStates: () -> Unit,
+    onOpenMyPayslips: () -> Unit = {},
+    onStartDemo: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
     onOpenRecognition: () -> Unit = {},
     onRoleSwitched: (UserRole) -> Unit = {},
@@ -487,6 +497,23 @@ fun ProfileScreen(
                         checked = snapshot.preferences.appLockEnabled,
                         onCheckedChange = { viewModel.toggleAppLock(it) }
                     )
+                }
+                HorizontalDivider(color = colors.line)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clickable(role = Role.Button, onClick = onOpenMyPayslips)
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.ReceiptLong, contentDescription = null, tint = colors.primary)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(appStr(R.string.payslip_history), style = PayStripTypography.BodyBold, color = colors.ink)
+                        Text(localizedText("View all my current & past monthly payslips", "મારી બધી ચાલુ અને અગાઉની પેસ્લિપ જુઓ"), style = PayStripTypography.Caption, color = colors.muted)
+                    }
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
                 }
                 HorizontalDivider(color = colors.line)
                 Row(
@@ -828,6 +855,8 @@ fun AppSettingsScreen(
     onOpenAuditLog: () -> Unit,
     onOpenUsers: () -> Unit,
     onOpenStates: () -> Unit,
+    onOpenMyPayslips: () -> Unit = {},
+    onStartDemo: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
     onSignedOut: () -> Unit
 ) {
@@ -991,6 +1020,26 @@ fun AppSettingsScreen(
 
             CrossSectionHeader(appStr(R.string.section_help_db))
             SectionBox {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clickable(role = Role.Button, onClick = onStartDemo)
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.PlayCircle, contentDescription = null, tint = colors.primary)
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(localizedText("Interactive App Walkthrough", "ઇન્ટરેક્ટિવ એપ ડેમો"), style = PayStripTypography.BodyBold, color = colors.ink)
+                            Text(localizedText("Step-by-step spotlight guide from Add Staff to Paid Slip", "કર્મચારી ઉમેરવાથી પેસ્લિપ PAID સુધીનો સ્ટેપ-બાય-સ્ટેપ ગાઇડ"), style = PayStripTypography.Caption, color = colors.muted)
+                        }
+                    }
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
+                }
+                HorizontalDivider(color = colors.line)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

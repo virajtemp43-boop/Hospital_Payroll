@@ -47,9 +47,12 @@ import com.hospitalpayroll.paystrip.domain.money.MoneyFormatter
 import com.hospitalpayroll.paystrip.domain.policy.RolePermissionPolicy
 import com.hospitalpayroll.paystrip.ui.MainViewModel
 import com.hospitalpayroll.paystrip.ui.components.*
+import com.hospitalpayroll.paystrip.ui.theme.LocalLanguageCode
 import com.hospitalpayroll.paystrip.ui.theme.LocalPayStripColors
+import com.hospitalpayroll.paystrip.ui.theme.LocalizationDigits
 import com.hospitalpayroll.paystrip.ui.theme.PayStripTypography
 import com.hospitalpayroll.paystrip.ui.theme.appStr
+import com.hospitalpayroll.paystrip.ui.theme.locDigits
 import java.math.BigDecimal
 
 /**
@@ -68,6 +71,7 @@ fun AdminHomeScreen(
     onOpenExportCenter: () -> Unit = {},
     onOpenCalculationAudit: () -> Unit = {},
     onOpenPayments: () -> Unit = {},
+    onOpenNewRun: () -> Unit = {},
     onOpenPayrollRun: () -> Unit = {},
     onOpenPayrollInputs: () -> Unit = {},
     onOpenFinalizeLock: () -> Unit = {},
@@ -159,7 +163,8 @@ fun AdminHomeScreen(
 
             val activeRolePerms = snapshot.rolePermissions[snapshot.currentUser?.activeRole ?: UserRole.ADMIN].orEmpty()
 
-            val hasPayrollOps = Permission.CALCULATE_PAYROLL in activeRolePerms ||
+            val hasPayrollOps = Permission.CREATE_PAYROLL_RUN in activeRolePerms ||
+                Permission.CALCULATE_PAYROLL in activeRolePerms ||
                 Permission.VIEW_EMPLOYEE_PAYROLL in activeRolePerms ||
                 Permission.ENTER_MANUAL_INPUTS in activeRolePerms ||
                 Permission.IMPORT_FILES in activeRolePerms ||
@@ -174,6 +179,16 @@ fun AdminHomeScreen(
                 CrossSectionHeader(localizedText("Payroll operations", "પેરોલ કામગીરી"))
                 SectionBox {
                     var opFirst = true
+                    if (Permission.CREATE_PAYROLL_RUN in activeRolePerms) {
+                        AdminMenuRow(
+                            title = appStr(R.string.new_payroll_run),
+                            subtitle = localizedText("Open a new monthly payroll run (28–31 days)", "નવો માસિક પેરોલ રન શરૂ કરો"),
+                            onClick = onOpenNewRun,
+                            showDivider = !opFirst,
+                            icon = Icons.Rounded.AddCircleOutline
+                        )
+                        opFirst = false
+                    }
                     if (Permission.ENTER_MANUAL_INPUTS in activeRolePerms ||
                         Permission.IMPORT_FILES in activeRolePerms ||
                         Permission.EDIT_ATTENDANCE_INPUTS in activeRolePerms
@@ -375,8 +390,8 @@ private fun AdminKpiCard(
                     )
                 }
             }
-            Text(value, style = PayStripTypography.AmountLarge, color = colors.ink)
-            Text(subtitle, style = PayStripTypography.Caption, color = colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(value.locDigits(), style = PayStripTypography.AmountLarge, color = colors.ink)
+            Text(subtitle.locDigits(), style = PayStripTypography.Caption, color = colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -417,8 +432,8 @@ private fun AdminMenuRow(
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = PayStripTypography.BodyBold, color = colors.ink)
-            Text(subtitle, style = PayStripTypography.Caption, color = colors.muted)
+            Text(title.locDigits(), style = PayStripTypography.BodyBold, color = colors.ink)
+            Text(subtitle.locDigits(), style = PayStripTypography.Caption, color = colors.muted)
         }
         Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.muted)
     }
@@ -539,6 +554,7 @@ fun UsersAndRolesScreen(
 
             TactileButton(
                 text = if (showMatrix) "Hide permission matrix" else "Show role permission matrix",
+                modifier = Modifier.demoTarget("demo_permission_matrix"),
                 style = TactileButtonStyle.SECONDARY,
                 leadingIcon = Icons.Rounded.GridView,
                 onClick = { showMatrix = !showMatrix }
@@ -548,71 +564,119 @@ fun UsersAndRolesScreen(
                 CrossSectionHeader("Role Permission Matrix (Admin-Editable)")
                 StatusNoteBanner(
                     localizedText(
-                        "Changes enforce live across screens & backend saves. Core Admin governance and Employee View Own Payslip stay protected.",
-                        "ફેરફારો તરત જ સ્ક્રીન અને બેકએન્ડ પર લાગુ થશે. મુખ્ય એડમિન સુરક્ષા નિયમો લોક રહે છે."
+                        "Operator toggles cover Payroll & Attendance only. Adding/editing employee HR profiles and governance stay Admin-only.",
+                        "ઓપરેટર મેટ્રિક્સ ફક્ત પેરોલ અને હાજરી માટે છે. કર્મચારી HR ફેરફારો અને એડમિન નિયમો ફક્ત એડમિન માટે લોક રહે છે."
                     ),
                     TagTone.PENDING
                 )
                 SectionBox {
-                    val capabilityGroups: List<Pair<String, Set<Permission>>> = listOf(
-                        "Own payslips & calendar" to setOf(Permission.VIEW_OWN_PAYSLIP),
-                        "View all staff payroll" to setOf(Permission.VIEW_EMPLOYEE_PAYROLL),
-                        "Edit employee profiles" to setOf(Permission.EDIT_EMPLOYEE_PAYROLL),
-                        "Payroll inputs & calculation" to setOf(
-                            Permission.EDIT_SALARY_STRUCTURES,
-                            Permission.ENTER_MANUAL_INPUTS,
-                            Permission.EDIT_ATTENDANCE_INPUTS,
-                            Permission.CALCULATE_PAYROLL,
-                            Permission.REVIEW_EXCEPTIONS
+                    data class CapabilityRow(val title: String, val subtitle: String, val perms: Set<Permission>)
+                    val capabilityGroups = listOf(
+                        CapabilityRow(
+                            "Own payslips & calendar",
+                            "View own My Pay slips & personal attendance",
+                            setOf(Permission.VIEW_OWN_PAYSLIP)
                         ),
-                        "Import spreadsheets" to setOf(Permission.IMPORT_FILES),
-                        "Approve & lock payroll run" to setOf(Permission.FINALIZE_LOCK_PAYROLL, Permission.ISSUE_PAYSLIPS),
-                        "Record & lock PAID batches" to setOf(Permission.RECORD_PAYMENTS),
-                        "Arrears & pay questions" to setOf(
-                            Permission.MANAGE_ARREARS,
-                            Permission.ANSWER_PAY_QUESTIONS,
-                            Permission.REVIEW_CORRECTION_REQUESTS
+                        CapabilityRow(
+                            "View employee personal details",
+                            "See email, phone, bank, PAN & IDs in Employee File",
+                            setOf(Permission.VIEW_EMPLOYEE_DETAILS)
                         ),
-                        "Manage depts & notices" to setOf(
-                            Permission.MANAGE_DEPARTMENTS,
-                            Permission.MANAGE_NOTICES,
-                            Permission.MANAGE_RECOGNITION
+                        CapabilityRow(
+                            "View staff payroll & past payslips",
+                            "See directory salary figures & all past payslips",
+                            setOf(Permission.VIEW_EMPLOYEE_PAYROLL)
                         ),
-                        "Users, settings & archive" to setOf(
-                            Permission.MANAGE_USERS_ROLES,
-                            Permission.MANAGE_PAYROLL_SETTINGS,
-                            Permission.ARCHIVE_DELETE_EMPLOYEE
+                        CapabilityRow(
+                            "Create new payroll runs",
+                            "Open new monthly payroll periods",
+                            setOf(Permission.CREATE_PAYROLL_RUN)
                         ),
-                        "Reports & audit log" to setOf(Permission.VIEW_REPORTS, Permission.VIEW_AUDIT_LOG),
-                        "Export datasets" to setOf(Permission.EXPORT_RECORDS)
+                        CapabilityRow(
+                            "Payroll inputs & attendance sync",
+                            "Manual days, calendar sync & OT entries",
+                            setOf(Permission.ENTER_MANUAL_INPUTS, Permission.EDIT_ATTENDANCE_INPUTS, Permission.EDIT_SALARY_STRUCTURES)
+                        ),
+                        CapabilityRow(
+                            "CSV / XLSX spreadsheet import",
+                            "Upload & validate bulk attendance spreadsheets",
+                            setOf(Permission.IMPORT_FILES)
+                        ),
+                        CapabilityRow(
+                            "Calculation preview & exceptions",
+                            "Run salary calculation & resolve blockers",
+                            setOf(Permission.CALCULATE_PAYROLL, Permission.REVIEW_EXCEPTIONS)
+                        ),
+                        CapabilityRow(
+                            "Approve & lock payroll run",
+                            "Finalize period & release payslips to staff",
+                            setOf(Permission.FINALIZE_LOCK_PAYROLL, Permission.ISSUE_PAYSLIPS)
+                        ),
+                        CapabilityRow(
+                            "Record & lock PAID batches",
+                            "Record salary payments with biometric lock",
+                            setOf(Permission.RECORD_PAYMENTS)
+                        ),
+                        CapabilityRow(
+                            "Arrears, queries & requests",
+                            "Manage adjustments, queries & corrections",
+                            setOf(Permission.MANAGE_ARREARS, Permission.ANSWER_PAY_QUESTIONS, Permission.REVIEW_CORRECTION_REQUESTS)
+                        ),
+                        CapabilityRow(
+                            "Reports & data exports",
+                            "Analytics charts & CSV / XLSX / PDF exports",
+                            setOf(Permission.VIEW_REPORTS, Permission.EXPORT_RECORDS)
+                        ),
+                        CapabilityRow(
+                            "Add & edit employees (HR)",
+                            "Admin HR: add staff, edit profile, bank & archive",
+                            setOf(Permission.EDIT_EMPLOYEE_PAYROLL, Permission.ARCHIVE_DELETE_EMPLOYEE)
+                        ),
+                        CapabilityRow(
+                            "Admin governance & audit",
+                            "Depts, salary rules, users, settings, notices & audit",
+                            setOf(Permission.MANAGE_DEPARTMENTS, Permission.MANAGE_USERS_ROLES, Permission.MANAGE_PAYROLL_SETTINGS, Permission.MANAGE_NOTICES, Permission.MANAGE_RECOGNITION, Permission.VIEW_AUDIT_LOG)
+                        )
                     )
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Capability", style = PayStripTypography.Caption, fontWeight = FontWeight.Bold, color = colors.ink, modifier = Modifier.weight(1.7f))
                         listOf("EMP", "OPR", "ADM").forEach { col ->
-                            Text(col, style = PayStripTypography.Caption, fontWeight = FontWeight.Bold, color = colors.primary, modifier = Modifier.weight(0.6f))
+                            Box(modifier = Modifier.weight(0.6f), contentAlignment = Alignment.Center) {
+                                Text(col, style = PayStripTypography.Caption, fontWeight = FontWeight.Bold, color = colors.primary)
+                            }
                         }
                     }
-                    capabilityGroups.forEach { (label, permGroup) ->
+                    capabilityGroups.forEach { group ->
                         HorizontalDivider(color = colors.line)
-                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(label, style = PayStripTypography.Caption, color = colors.ink, modifier = Modifier.weight(1.7f))
+                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1.7f).padding(end = 6.dp)) {
+                                Text(group.title, style = PayStripTypography.Caption, fontWeight = FontWeight.SemiBold, color = colors.ink)
+                                Text(group.subtitle, style = PayStripTypography.Caption.copy(fontSize = 11.sp), color = colors.muted)
+                            }
                             roles.forEach { r ->
-                                val currentSet = draftMatrix[r].orEmpty()
-                                val checked = permGroup.all { it in currentSet }
-                                val hasMandatory = permGroup.any { RolePermissionPolicy.isMandatoryPermission(r, it) }
-                                Box(modifier = Modifier.weight(0.6f)) {
-                                    Checkbox(
-                                        checked = checked,
-                                        enabled = !hasMandatory,
-                                        onCheckedChange = { enable ->
-                                            val nextForRole = if (enable) {
-                                                currentSet + permGroup
-                                            } else {
-                                                (currentSet - permGroup) + RolePermissionPolicy.mandatoryPermissionsFor(r)
+                                val eligible = group.perms.all { RolePermissionPolicy.isRoleEligibleForPermission(r, it) }
+                                if (!eligible) {
+                                    Box(modifier = Modifier.weight(0.6f), contentAlignment = Alignment.Center) {
+                                        Text("—", style = PayStripTypography.BodyBold, color = colors.muted)
+                                    }
+                                } else {
+                                    val currentSet = draftMatrix[r].orEmpty()
+                                    val checked = group.perms.all { it in currentSet }
+                                    val hasMandatory = group.perms.any { RolePermissionPolicy.isMandatoryPermission(r, it) }
+                                    Box(modifier = Modifier.weight(0.6f), contentAlignment = Alignment.Center) {
+                                        Checkbox(
+                                            checked = checked,
+                                            enabled = !hasMandatory,
+                                            onCheckedChange = { enable ->
+                                                val nextForRole = if (enable) {
+                                                    currentSet + group.perms
+                                                } else {
+                                                    (currentSet - group.perms) + RolePermissionPolicy.mandatoryPermissionsFor(r)
+                                                }
+                                                draftMatrix = draftMatrix + (r to nextForRole)
                                             }
-                                            draftMatrix = draftMatrix + (r to nextForRole)
-                                        }
-                                    )
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1102,9 +1166,10 @@ fun ReportsScreen(
     val octDed = MoneyFormatter.ofRupees(126250)
     val octNet = MoneyFormatter.ofRupees(1533750)
 
+    val langCode = LocalLanguageCode.current
     fun formatLakhs(amount: BigDecimal): String {
         val l = amount.toDouble() / 100000.0
-        return String.format(java.util.Locale.US, "₹%.1fL", l)
+        return LocalizationDigits.localizeDisplayNumbers(String.format(java.util.Locale.US, "₹%.1fL", l), langCode)
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -1123,15 +1188,17 @@ fun ReportsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            FilterTabRow(
-                listOf(
-                    appStr(R.string.report_tab_trend),
-                    appStr(R.string.report_tab_department),
-                    appStr(R.string.report_tab_gross_net),
-                    appStr(R.string.report_tab_attendance)
-                ),
-                activeTab
-            ) { activeTab = it }
+            Box(modifier = Modifier.demoTarget("demo_reports_chart")) {
+                FilterTabRow(
+                    listOf(
+                        appStr(R.string.report_tab_trend),
+                        appStr(R.string.report_tab_department),
+                        appStr(R.string.report_tab_gross_net),
+                        appStr(R.string.report_tab_attendance)
+                    ),
+                    activeTab
+                ) { activeTab = it }
+            }
 
             when (activeTab) {
                 0 -> {
@@ -1198,7 +1265,7 @@ fun ReportsScreen(
                             months.forEachIndexed { idx, lbl ->
                                 val x = leftPad + plotW * (idx / (months.size - 1).toFloat())
                                 val m = textMeasurer.measure(
-                                    lbl,
+                                    LocalizationDigits.localizeDisplayNumbers(lbl, langCode),
                                     TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = labelColor)
                                 )
                                 drawText(m, topLeft = Offset(x - m.size.width / 2f, topPad + plotH + 8.dp.toPx()))
@@ -1298,7 +1365,10 @@ fun ReportsScreen(
                                     size = Size(barW, nH),
                                     cornerRadius = CornerRadius(6f, 6f)
                                 )
-                                val mLbl = textMeasurer.measure(lbl, TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = labelColor))
+                                val mLbl = textMeasurer.measure(
+                                    LocalizationDigits.localizeDisplayNumbers(lbl, langCode),
+                                    TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = labelColor)
+                                )
                                 drawText(mLbl, topLeft = Offset(cx - mLbl.size.width / 2f, topPad + plotH + 5.dp.toPx()))
                             }
                         }
@@ -1352,7 +1422,7 @@ fun ReportsScreen(
                                     TextStyle(fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = inkColor)
                                 )
                                 val centerSub = textMeasurer.measure(
-                                    "${summary.includedCount} Ready",
+                                    LocalizationDigits.localizeDisplayNumbers("${summary.includedCount} Ready", langCode),
                                     TextStyle(fontSize = 10.sp, color = mutedColor)
                                 )
                                 drawText(
@@ -1371,7 +1441,7 @@ fun ReportsScreen(
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Box(Modifier.size(10.dp).background(Color(dept.department.accentHex), RoundedCornerShape(3.dp)))
                                         Text(
-                                            text = "${dept.departmentDisplayName} (${String.format(java.util.Locale.US, "%.0f%%", sharePct)})",
+                                            text = "${dept.departmentDisplayName} (${String.format(java.util.Locale.US, "%.0f%%", sharePct)})".locDigits(),
                                             style = PayStripTypography.Caption,
                                             fontWeight = FontWeight.SemiBold,
                                             color = colors.ink,
@@ -1393,9 +1463,9 @@ fun ReportsScreen(
                                 val frac = (dept.netPayable.toFloat() / maxDept).coerceIn(0.06f, 1f)
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("${dept.departmentDisplayName} • ${dept.staffCount} staff", style = PayStripTypography.BodyBold, color = colors.ink)
+                                        Text("${dept.departmentDisplayName} • ${dept.staffCount} staff".locDigits(), style = PayStripTypography.BodyBold, color = colors.ink)
                                         Text(
-                                            "${MoneyFormatter.formatInr(dept.netPayable, includePaise)} (${String.format(java.util.Locale.US, "%.1f%%", pct)})",
+                                            "${MoneyFormatter.formatInr(dept.netPayable, includePaise)} (${String.format(java.util.Locale.US, "%.1f%%", pct)})".locDigits(),
                                             style = PayStripTypography.Caption,
                                             fontWeight = FontWeight.Bold,
                                             color = Color(dept.department.accentHex)
@@ -1517,15 +1587,15 @@ fun ReportsScreen(
                                     style = Stroke(width = stroke, cap = StrokeCap.Round)
                                 )
                                 val pctTxt = textMeasurer.measure(
-                                    String.format(java.util.Locale.US, "%.1f%%", takeHomePct),
+                                    LocalizationDigits.localizeDisplayNumbers(String.format(java.util.Locale.US, "%.1f%%", takeHomePct), langCode),
                                     TextStyle(fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = inkColor)
                                 )
                                 drawText(pctTxt, topLeft = Offset((size.width - pctTxt.size.width) / 2f, size.height - pctTxt.size.height - 6.dp.toPx()))
                             }
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Net-to-Gross Ratio", style = PayStripTypography.BodyBold, color = colors.ink)
+                                Text(localizedText("Net-to-Gross Ratio", "ચોખ્ખો અને ગ્રોસ ગુણોત્તર"), style = PayStripTypography.BodyBold, color = colors.ink)
                                 Text(
-                                    "Staff retain ${String.format(java.util.Locale.US, "%.1f%%", takeHomePct)} of Gross pay; ${String.format(java.util.Locale.US, "%.1f%%", 100f - takeHomePct)} goes to statutory PF/PT & leave deductions.",
+                                    "Staff retain ${String.format(java.util.Locale.US, "%.1f%%", takeHomePct)} of Gross pay; ${String.format(java.util.Locale.US, "%.1f%%", 100f - takeHomePct)} goes to statutory PF/PT & leave deductions.".locDigits(),
                                     style = PayStripTypography.Caption,
                                     color = mutedColor
                                 )
@@ -1587,7 +1657,7 @@ fun ReportsScreen(
                                     }
                                     angle += sweep
                                 }
-                                val mTot = textMeasurer.measure("$totalMarks", TextStyle(fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = inkColor))
+                                val mTot = textMeasurer.measure(LocalizationDigits.localizeDisplayNumbers("$totalMarks", langCode), TextStyle(fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = inkColor))
                                 val mSub = textMeasurer.measure("Day marks", TextStyle(fontSize = 10.sp, color = mutedColor))
                                 drawText(mTot, topLeft = Offset((size.width - mTot.size.width) / 2f, size.height / 2f - mTot.size.height + 2.dp.toPx()))
                                 drawText(mSub, topLeft = Offset((size.width - mSub.size.width) / 2f, size.height / 2f + 2.dp.toPx()))
@@ -1599,7 +1669,7 @@ fun ReportsScreen(
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Box(Modifier.size(10.dp).background(segColor, RoundedCornerShape(3.dp)))
                                         Text(
-                                            text = "$lbl: $cnt (${String.format(java.util.Locale.US, "%.0f%%", pct)})",
+                                            text = "$lbl: $cnt (${String.format(java.util.Locale.US, "%.0f%%", pct)})".locDigits(),
                                             style = PayStripTypography.Caption,
                                             fontWeight = FontWeight.SemiBold,
                                             color = inkColor

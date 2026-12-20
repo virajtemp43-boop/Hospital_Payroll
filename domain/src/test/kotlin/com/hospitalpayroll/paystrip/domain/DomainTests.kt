@@ -97,9 +97,10 @@ class DomainTests {
             rules = CityCareSeedData.defaultRules
         )
 
-        // Employee & Admin cannot calculate or finalize runs
+        // Employee & default Operator cannot finalize runs (Admin owns Approve & Lock by default)
         assertTrue(PayrollLifecycleStateMachine.markCalculated(CityCareSeedData.decemberRun, readySummary, employee) is TransitionOutcome.Rejected)
-        assertTrue(PayrollLifecycleStateMachine.finalizeAndLock(CityCareSeedData.decemberRun, readySummary, admin, true, true) is TransitionOutcome.Rejected)
+        assertTrue(PayrollLifecycleStateMachine.finalizeAndLock(CityCareSeedData.decemberRun, readySummary, employee, true, true) is TransitionOutcome.Rejected)
+        assertTrue(PayrollLifecycleStateMachine.finalizeAndLock(CityCareSeedData.decemberRun, readySummary, operator, true, true) is TransitionOutcome.Rejected)
 
         // Operator marks CALCULATED
         val calcOutcome = PayrollLifecycleStateMachine.markCalculated(CityCareSeedData.decemberRun, readySummary, operator)
@@ -107,31 +108,31 @@ class DomainTests {
         val calculatedRun = (calcOutcome as TransitionOutcome.Success).updatedRun
         assertEquals(PayrollRunState.CALCULATED, calculatedRun.state)
 
-        // Offline finalization blocked
+        // Offline finalization blocked (Admin)
         val offlineLock = PayrollLifecycleStateMachine.finalizeAndLock(
             run = calculatedRun,
             summary = readySummary,
-            actor = operator,
+            actor = admin,
             confirmedTotals = true,
             isOnline = false
         )
         assertTrue(offlineLock is TransitionOutcome.Rejected)
 
-        // Unconfirmed finalization blocked
+        // Unconfirmed finalization blocked (Admin)
         val unconfirmedLock = PayrollLifecycleStateMachine.finalizeAndLock(
             run = calculatedRun,
             summary = readySummary,
-            actor = operator,
+            actor = admin,
             confirmedTotals = false,
             isOnline = true
         )
         assertTrue(unconfirmedLock is TransitionOutcome.Rejected)
 
-        // Finalize succeeds when confirmed & online, then becomes immutable
+        // Finalize succeeds for Admin when confirmed & online, then becomes immutable
         val lockedOutcome = PayrollLifecycleStateMachine.finalizeAndLock(
             run = calculatedRun,
             summary = readySummary,
-            actor = operator,
+            actor = admin,
             confirmedTotals = true,
             isOnline = true
         )
@@ -196,8 +197,19 @@ class DomainTests {
         assertTrue(RolePermissionPolicy.hasPermission(UserRole.EMPLOYEE, Permission.VIEW_OWN_PAYSLIP))
         assertFalse(RolePermissionPolicy.hasPermission(UserRole.EMPLOYEE, Permission.VIEW_EMPLOYEE_PAYROLL))
         assertFalse(RolePermissionPolicy.hasPermission(UserRole.EMPLOYEE, Permission.RECORD_PAYMENTS))
-        assertTrue(RolePermissionPolicy.hasPermission(UserRole.OPERATOR, Permission.FINALIZE_LOCK_PAYROLL))
-        assertTrue(RolePermissionPolicy.hasPermission(UserRole.OPERATOR, Permission.RECORD_PAYMENTS))
+        assertFalse(RolePermissionPolicy.hasPermission(UserRole.OPERATOR, Permission.CREATE_PAYROLL_RUN))
+        assertFalse(RolePermissionPolicy.hasPermission(UserRole.OPERATOR, Permission.FINALIZE_LOCK_PAYROLL))
+        assertFalse(RolePermissionPolicy.hasPermission(UserRole.OPERATOR, Permission.RECORD_PAYMENTS))
+        assertFalse(RolePermissionPolicy.hasPermission(UserRole.OPERATOR, Permission.VIEW_REPORTS))
+        assertFalse(RolePermissionPolicy.hasPermission(UserRole.OPERATOR, Permission.EXPORT_RECORDS))
+        assertTrue(RolePermissionPolicy.hasPermission(UserRole.OPERATOR, Permission.ENTER_MANUAL_INPUTS))
+        assertTrue(RolePermissionPolicy.hasPermission(UserRole.OPERATOR, Permission.CALCULATE_PAYROLL))
+        assertFalse(RolePermissionPolicy.hasPermission(UserRole.OPERATOR, Permission.EDIT_EMPLOYEE_PAYROLL))
+        assertFalse(RolePermissionPolicy.hasPermission(UserRole.OPERATOR, Permission.VIEW_EMPLOYEE_DETAILS))
+        assertTrue(RolePermissionPolicy.hasPermission(UserRole.ADMIN, Permission.CREATE_PAYROLL_RUN))
+        assertTrue(RolePermissionPolicy.hasPermission(UserRole.ADMIN, Permission.FINALIZE_LOCK_PAYROLL))
+        assertTrue(RolePermissionPolicy.hasPermission(UserRole.ADMIN, Permission.VIEW_EMPLOYEE_DETAILS))
+        assertTrue(RolePermissionPolicy.hasPermission(UserRole.ADMIN, Permission.EDIT_EMPLOYEE_PAYROLL))
         assertTrue(RolePermissionPolicy.hasPermission(UserRole.ADMIN, Permission.RECORD_PAYMENTS))
         assertTrue(RolePermissionPolicy.hasPermission(UserRole.ADMIN, Permission.VIEW_AUDIT_LOG))
         val (permBasic, permAllow) = CityCareSeedData.defaultCategorySalary("Permanent")
@@ -211,13 +223,16 @@ class DomainTests {
         try {
             RolePermissionPolicy.setConfiguredPermissions(
                 mapOf(
-                    UserRole.OPERATOR to setOf(Permission.VIEW_OWN_PAYSLIP, Permission.ENTER_MANUAL_INPUTS),
+                    UserRole.OPERATOR to setOf(Permission.VIEW_OWN_PAYSLIP, Permission.CREATE_PAYROLL_RUN, Permission.EDIT_EMPLOYEE_PAYROLL),
                     UserRole.ADMIN to emptySet(),
                     UserRole.EMPLOYEE to emptySet()
                 )
             )
+            assertTrue(RolePermissionPolicy.hasPermission(UserRole.OPERATOR, Permission.CREATE_PAYROLL_RUN))
             assertFalse(RolePermissionPolicy.hasPermission(UserRole.OPERATOR, Permission.RECORD_PAYMENTS))
+            assertFalse(RolePermissionPolicy.hasPermission(UserRole.OPERATOR, Permission.EDIT_EMPLOYEE_PAYROLL))
             assertTrue(RolePermissionPolicy.hasPermission(UserRole.ADMIN, Permission.MANAGE_USERS_ROLES))
+            assertTrue(RolePermissionPolicy.hasPermission(UserRole.ADMIN, Permission.EDIT_EMPLOYEE_PAYROLL))
             assertTrue(RolePermissionPolicy.hasPermission(UserRole.EMPLOYEE, Permission.VIEW_OWN_PAYSLIP))
         } finally {
             RolePermissionPolicy.resetToDefaults()
